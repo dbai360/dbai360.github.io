@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="DBai360 — practical database learning, automation, operations and AI for database professionals.">
+  <title>DBai360 | Databases. Automation. Intelligence.</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --ink:#10212b; --muted:#60727b; --paper:#f6f8f7; --white:#fff;
+      --teal:#14b8a6; --teal-dark:#0f766e; --lime:#c5f36b; --line:#e2eae7;
+      --navy:#0b1b26; --card:#122b37;
+    }
+    *{box-sizing:border-box}
+    html{scroll-behavior:smooth}
+    body{margin:0;background:var(--paper);color:var(--ink);font-family:"DM Sans",sans-serif;line-height:1.6}
+    a{color:inherit;text-decoration:none}
+    .wrap{width:min(1160px,calc(100% - 40px));margin:auto}
+    .nav{height:78px;display:flex;align-items:center;justify-content:space-between}
+    .brand{font:700 27px "Space Grotesk",sans-serif;letter-spacing:-1.4px}
+    .brand .ai{color:var(--teal)}
+    .navlinks{display:flex;gap:28px;align-items:center;color:#50636b;font-size:14px;font-weight:600}
+    .navlinks a:hover{color:var(--teal-dark)}
+    .nav-cta,.btn{display:inline-flex;align-items:center;justify-content:center;border-radius:999px;padding:12px 19px;font-weight:700;font-size:14px}
+    .nav-cta{background:var(--ink);color:#fff}
+    .menu{display:none;background:none;border:0;font-size:25px}
+    .hero{background:var(--navy);color:white;overflow:hidden;position:relative}
+    .hero:before{content:"";position:absolute;width:560px;height:560px;border:1px solid #1d4550;border-radius:50%;right:-140px;top:-190px;box-shadow:0 0 0 55px #102a35,0 0 0 110px #0e2430}
+    .hero:after{content:"";position:absolute;width:9px;height:9px;background:var(--lime);border-radius:50%;right:18%;top:24%;box-shadow:0 0 30px 8px #c5f36b55}
+    .hero-inner{position:relative;z-index:1;display:grid;grid-template-columns:1.15fr .85fr;gap:55px;align-items:center;padding:92px 0 100px}
+    .eyebrow{font-size:12px;letter-spacing:2px;text-transform:uppercase;color:var(--lime);font-weight:700}
+    h1,h2,h3{font-family:"Space Grotesk",sans-serif;line-height:1.12;letter-spacing:-1.4px}
+    h1{font-size:clamp(42px,6vw,70px);margin:20px 0}
+    h1 span{color:var(--teal)}
+    .hero p{font-size:18px;color:#c1d0d4;max-width:570px;margin:0 0 30px}
+    .btn-primary{background:var(--lime);color:#14252a}
+    .btn-ghost{border:1px solid #47616b;color:white;margin-left:10px}
+    .hero-note{font-size:12px;color:#8299a1;margin-top:22px}
+    .console{background:#102d39;border:1px solid #28505a;border-radius:18px;padding:22px;box-shadow:0 24px 70px #0005;transform:rotate(1.5deg)}
+    .console-top{display:flex;gap:7px;margin-bottom:22px}
+    .dot{width:8px;height:8px;border-radius:50%;background:#52717a}
+    .console-label{margin-left:auto;color:#82a0a7;font-size:10px;letter-spacing:1.5px}
+    .terminal-line{font:13px/2.15 monospace;color:#a9c4c7;white-space:nowrap}
+    .terminal-line b{color:var(--lime);font-weight:400}
+    .terminal-line em{color:#42d6c4;font-style:normal}
+    .metric-row{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:20px}
+    .metric{background:#183b47;border-radius:10px;padding:13px 10px}
+    .metric strong{display:block;color:white;font:600 20px "Space Grotesk"}
+    .metric span{font-size:10px;color:#91aeb3}
+    section{padding:82px 0}
+    .section-head{display:flex;justify-content:space-between;align-items:end;gap:25px;margin-bottom:32px}
+    .section-head h2{font-size:clamp(30px,4vw,43px);margin:10px 0 0}
+    .section-head p{max-width:420px;color:var(--muted);margin:0}
+    .kicker{font-size:11px;letter-spacing:1.8px;text-transform:uppercase;color:var(--teal-dark);font-weight:700}
+    .paths{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+    .path{background:white;border:1px solid var(--line);border-radius:16px;padding:23px;min-height:220px;transition:.2s}
+    .path:hover{transform:translateY(-5px);box-shadow:0 14px 35px #163b3010;border-color:#a8d9ce}
+    .path-icon{width:42px;height:42px;border-radius:12px;background:#e5f7f2;color:var(--teal-dark);display:grid;place-items:center;font-weight:700;font-size:15px}
+    .path h3{font-size:21px;margin:20px 0 8px;letter-spacing:-.5px}
+    .path p{font-size:13px;color:var(--muted);margin:0 0 18px}
+    .text-link{font-size:13px;font-weight:700;color:var(--teal-dark)}
+    .dark-section{background:#eaf1ee}
+    .feature-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+    .feature{background:var(--navy);color:white;border-radius:18px;padding:30px;min-height:235px;position:relative;overflow:hidden}
+    .feature:nth-child(2){background:#dff3e9;color:var(--ink)}
+    .feature:nth-child(3){background:#173a43}
+    .feature:nth-child(4){background:#fff;color:var(--ink);border:1px solid var(--line)}
+    .feature small{font-size:11px;text-transform:uppercase;letter-spacing:1.5px;color:var(--teal)}
+    .feature h3{font-size:26px;margin:18px 0 10px}
+    .feature p{font-size:14px;max-width:440px;color:inherit;opacity:.75}
+    .feature .arrow{position:absolute;right:26px;bottom:20px;font-size:28px;color:var(--teal)}
+    .lab-layout{display:grid;grid-template-columns:.85fr 1.15fr;gap:60px;align-items:center}
+    .lab-copy h2{font-size:clamp(32px,4vw,46px);margin:12px 0}
+    .lab-copy p{color:var(--muted)}
+    .lab-list{display:grid;gap:12px}
+    .lab-item{display:flex;align-items:center;gap:16px;padding:17px;background:white;border:1px solid var(--line);border-radius:13px}
+    .lab-number{font:600 13px "Space Grotesk";color:var(--teal-dark);background:#e5f7f2;width:36px;height:36px;display:grid;place-items:center;border-radius:10px;flex-shrink:0}
+    .lab-item strong{display:block;font-size:14px}
+    .lab-item span{font-size:12px;color:var(--muted)}
+    .cta{background:var(--navy);color:white;padding:62px 0}
+    .cta-inner{display:flex;align-items:center;justify-content:space-between;gap:30px}
+    .cta h2{font-size:clamp(28px,4vw,40px);margin:0 0 10px}
+    .cta p{margin:0;color:#a9bdc2}
+    footer{background:#07141d;color:#a4b6bc;padding:38px 0}
+    .footer-inner{display:flex;justify-content:space-between;gap:25px;align-items:center}
+    .footer-brand{font:700 22px "Space Grotesk";color:white}
+    .footer-brand span{color:var(--teal)}
+    footer small{font-size:12px}
+    @media(max-width:900px){.hero-inner{grid-template-columns:1fr;gap:40px;padding:70px 0}.console{max-width:520px}.paths{grid-template-columns:repeat(2,1fr)}.lab-layout{grid-template-columns:1fr;gap:30px}}
+    @media(max-width:650px){.navlinks{display:none}.menu{display:block;color:var(--ink)}.navlinks.open{display:flex;position:absolute;top:70px;left:20px;right:20px;background:white;padding:20px;border:1px solid var(--line);border-radius:14px;flex-direction:column;align-items:flex-start;z-index:5;box-shadow:0 15px 30px #0001}.nav-cta{display:none}.hero-inner{padding:58px 0 70px}.hero p{font-size:16px}.btn-ghost{margin:10px 0 0}.section-head{display:block}.section-head p{margin-top:15px}.paths{grid-template-columns:1fr}.feature-grid{grid-template-columns:1fr}.cta-inner,.footer-inner{display:block}.cta .btn{margin-top:22px}.footer-inner small{display:block;margin-top:15px}.terminal-line{font-size:11px}.metric strong{font-size:17px}section{padding:62px 0}}
+  </style>
+</head>
+<body>
+  <header class="wrap nav">
+    <a class="brand" href="#"><span>DB</span><span class="ai">ai</span><span>360</span></a>
+    <nav class="navlinks" id="navlinks">
+      <a href="#blogs">Blogs</a><a href="#learning">Learning paths</a><a href="#labs">Practical labs</a><a href="#focus">What we do</a><a href="#intelligence">Intelligence</a><a href="#matrix">Matrix</a><a href="console.html">Console</a>
+    </nav>
+    <a class="nav-cta" href="#learning">Explore DBai360 ↗</a>
+    <button class="menu" aria-label="Open menu" onclick="document.getElementById('navlinks').classList.toggle('open')">☰</button>
+  </header>
+
+  <main>
+    <div class="hero">
+      <div class="wrap hero-inner">
+        <div>
+          <div class="eyebrow">The modern database workspace</div>
+          <h1>Go beyond<br>the <span>database.</span></h1>
+          <p>Practical database knowledge, real-world labs, automation and AI — built for the people who keep data running.</p>
+          <a class="btn btn-primary" href="#learning">Explore learning paths ↗</a>
+          <a class="btn btn-ghost" href="#labs">Enter the lab</a>
+          <div class="hero-note">Approval preview · v1.0 · Not published<br>Learn by doing. Solve real problems. Build what’s next.</div>
+        </div>
+        <div class="console" aria-label="Illustrative database terminal — simulated">
+          <div class="console-top"><i class="dot"></i><i class="dot"></i><i class="dot"></i><span class="console-label">DBAI360 / SIMULATED TERMINAL</span></div>
+          <div class="terminal-line"><b>$</b> dbai360 status --all</div>
+          <div class="terminal-line"><em>✓</em> PostgreSQL&nbsp;&nbsp; operational</div>
+          <div class="terminal-line"><em>✓</em> Oracle&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; operational</div>
+          <div class="terminal-line"><em>✓</em> MySQL&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; operational</div>
+          <div class="terminal-line"><em>✓</em> Linux&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; operational</div>
+          <div class="terminal-line" style="margin-top:12px"><b>$</b> ai assistant --ready</div>
+          <div class="terminal-line"><em>→</em> Ready to investigate, automate &amp; learn.</div>
+          <div class="metric-row">
+            <div class="metric"><strong>01</strong><span>LEARN</span></div>
+            <div class="metric"><strong>02</strong><span>BUILD</span></div>
+            <div class="metric"><strong>03</strong><span>IMPROVE</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <section id="learning" class="wrap">
+      <div class="section-head">
+        <div><div class="kicker">Build your foundation</div><h2>Choose your learning path.</h2></div>
+        <p>Focused guides and hands-on practice for the technologies behind modern data platforms.</p>
+      </div>
+      <div class="paths">
+        <article class="path"><div class="path-icon">OR</div><h3>Oracle</h3><p>Architecture, installation, upgrades, backup, recovery and high availability.</p><a class="text-link" href="#labs">Explore Oracle →</a></article>
+        <article class="path"><div class="path-icon">PG</div><h3>PostgreSQL</h3><p>Administration, replication, upgrades, performance and troubleshooting.</p><a class="text-link" href="#labs">Explore PostgreSQL →</a></article>
+        <article class="path"><div class="path-icon">MY</div><h3>MySQL</h3><p>Core administration, operations, backup, recovery and reliability.</p><a class="text-link" href="#labs">Explore MySQL →</a></article>
+        <article class="path"><div class="path-icon">LX</div><h3>Linux &amp; Cloud</h3><p>Linux fundamentals, shell automation and database platform operations.</p><a class="text-link" href="#labs">Explore Linux →</a></article>
+      </div>
+    </section>
+
+    <section id="focus" class="dark-section">
+      <div class="wrap">
+        <div class="section-head">
+          <div><div class="kicker">More than tutorials</div><h2>Knowledge that works in production.</h2></div>
+          <p>DBai360 connects core DBA skills with the tools and practices shaping the next generation of data operations.</p>
+        </div>
+        <div class="feature-grid">
+          <article class="feature"><small>01 / PRACTICE</small><h3>DBA Practical Labs</h3><p>Step-by-step labs with commands, expected results, validation checks and recovery notes.</p><span class="arrow">↗</span></article>
+          <article class="feature"><small>02 / AUTOMATE</small><h3>Scripts &amp; Automation</h3><p>Useful scripts and repeatable workflows to reduce manual DBA effort and operational risk.</p><span class="arrow">↗</span></article>
+          <article class="feature"><small>03 / OPERATE</small><h3>Monitoring &amp; Troubleshooting</h3><p>Understand database health, investigate incidents and turn metrics into useful action.</p><span class="arrow">↗</span></article>
+          <article class="feature"><small>04 / EXPLORE</small><h3>AI for DBAs</h3><p>Explore responsible AI assistants and agent workflows for database operations.</p><span class="arrow">↗</span></article>
+        </div>
+      </div>
+    </section>
+
+    <section id="labs" class="wrap">
+      <div class="lab-layout">
+        <div class="lab-copy"><div class="kicker">The learning happens here</div><h2>Real labs.<br>Clear outcomes.</h2><p>Every lab should help you do something useful: install, configure, validate, troubleshoot or recover. No filler — just practical steps and the reasoning behind them.</p><a class="btn btn-primary" style="background:var(--ink);color:white" href="#about">See the approach ↗</a></div>
+        <div class="lab-list">
+          <div class="lab-item"><div class="lab-number">01</div><div><strong>Install &amp; configure</strong><span>Build a clean, repeatable database environment.</span></div></div>
+          <div class="lab-item"><div class="lab-number">02</div><div><strong>Secure &amp; validate</strong><span>Roles, access, connectivity and operational checks.</span></div></div>
+          <div class="lab-item"><div class="lab-number">03</div><div><strong>Backup &amp; recover</strong><span>Test recovery paths — not just backup jobs.</span></div></div>
+          <div class="lab-item"><div class="lab-number">04</div><div><strong>Monitor &amp; troubleshoot</strong><span>Find the signal, isolate the issue and verify the fix.</span></div></div>
+        </div>
+      </div>
+    </section>
+
+<section id="intelligence" class="wrap"><div class="kicker">Weekly intelligence</div><h2>Cloud & AI source desk</h2><p>Official source directory. First editorial edition pending approval; no live feed is connected.</p><div class="paths"><article class="path" style="min-height:100px"><h3>Azure</h3><a class="text-link" href="https://azure.microsoft.com/en-us/blog/" rel="noopener noreferrer">Official source →</a></article><article class="path" style="min-height:100px"><h3>OCI</h3><a class="text-link" href="https://blogs.oracle.com/cloud-infrastructure/" rel="noopener noreferrer">Official source →</a></article><article class="path" style="min-height:100px"><h3>GCP</h3><a class="text-link" href="https://cloud.google.com/blog/" rel="noopener noreferrer">Official source →</a></article><article class="path" style="min-height:100px"><h3>AWS</h3><a class="text-link" href="https://aws.amazon.com/blogs/aws/" rel="noopener noreferrer">Official source →</a></article><article class="path" style="min-height:100px"><h3>OpenAI</h3><a class="text-link" href="https://openai.com/news/" rel="noopener noreferrer">Official source →</a></article><article class="path" style="min-height:100px"><h3>Claude</h3><a class="text-link" href="https://www.anthropic.com/news" rel="noopener noreferrer">Official source →</a></article><article class="path" style="min-height:100px"><h3>Grok</h3><a class="text-link" href="https://x.ai/news" rel="noopener noreferrer">Official source →</a></article><article class="path" style="min-height:100px"><h3>DeepSeek</h3><a class="text-link" href="https://www.deepseek.com/" rel="noopener noreferrer">Official source →</a></article><article class="path" style="min-height:100px"><h3>Gemini</h3><a class="text-link" href="https://blog.google/technology/ai/" rel="noopener noreferrer">Official source →</a></article><article class="path" style="min-height:100px"><h3>Meta AI</h3><a class="text-link" href="https://ai.meta.com/blog/" rel="noopener noreferrer">Official source →</a></article><article class="path" style="min-height:100px"><h3>Mistral</h3><a class="text-link" href="https://mistral.ai/news/" rel="noopener noreferrer">Official source →</a></article></div></section><section id="matrix" class="wrap"><div class="kicker">Database reference</div><h2>Engine matrix</h2><p>Introductory comparison; licensing and version details require edition-specific verification.</p><input id="filter" aria-label="Filter database engines" placeholder="Search engines or categories" style="padding:12px;width:100%;border:1px solid #ccc;border-radius:8px"><div style="overflow:auto"><table id="engines" style="width:100%;text-align:left;border-collapse:collapse"><thead><tr><th>Engine</th><th>Category</th><th>Typical deployment</th></tr></thead><tbody><tr><td style="padding:12px;border-bottom:1px solid #ddd">Oracle</td><td style="padding:12px;border-bottom:1px solid #ddd">Relational</td><td style="padding:12px;border-bottom:1px solid #ddd">Server / cloud</td></tr><tr><td style="padding:12px;border-bottom:1px solid #ddd">PostgreSQL</td><td style="padding:12px;border-bottom:1px solid #ddd">Relational</td><td style="padding:12px;border-bottom:1px solid #ddd">Server / cloud</td></tr><tr><td style="padding:12px;border-bottom:1px solid #ddd">MySQL</td><td style="padding:12px;border-bottom:1px solid #ddd">Relational</td><td style="padding:12px;border-bottom:1px solid #ddd">Server / cloud</td></tr><tr><td style="padding:12px;border-bottom:1px solid #ddd">SQL Server</td><td style="padding:12px;border-bottom:1px solid #ddd">Relational</td><td style="padding:12px;border-bottom:1px solid #ddd">Server / cloud</td></tr><tr><td style="padding:12px;border-bottom:1px solid #ddd">MariaDB</td><td style="padding:12px;border-bottom:1px solid #ddd">Relational</td><td style="padding:12px;border-bottom:1px solid #ddd">Server / cloud</td></tr><tr><td style="padding:12px;border-bottom:1px solid #ddd">MongoDB</td><td style="padding:12px;border-bottom:1px solid #ddd">Document</td><td style="padding:12px;border-bottom:1px solid #ddd">Server / cloud</td></tr><tr><td style="padding:12px;border-bottom:1px solid #ddd">Redis</td><td style="padding:12px;border-bottom:1px solid #ddd">Key-value</td><td style="padding:12px;border-bottom:1px solid #ddd">Server / cloud</td></tr><tr><td style="padding:12px;border-bottom:1px solid #ddd">Snowflake</td><td style="padding:12px;border-bottom:1px solid #ddd">Analytics</td><td style="padding:12px;border-bottom:1px solid #ddd">Cloud</td></tr><tr><td style="padding:12px;border-bottom:1px solid #ddd">ClickHouse</td><td style="padding:12px;border-bottom:1px solid #ddd">Analytics</td><td style="padding:12px;border-bottom:1px solid #ddd">Server / cloud</td></tr><tr><td style="padding:12px;border-bottom:1px solid #ddd">DuckDB</td><td style="padding:12px;border-bottom:1px solid #ddd">Analytics</td><td style="padding:12px;border-bottom:1px solid #ddd">Embedded</td></tr><tr><td style="padding:12px;border-bottom:1px solid #ddd">Elasticsearch</td><td style="padding:12px;border-bottom:1px solid #ddd">Search</td><td style="padding:12px;border-bottom:1px solid #ddd">Server / cloud</td></tr><tr><td style="padding:12px;border-bottom:1px solid #ddd">Cassandra</td><td style="padding:12px;border-bottom:1px solid #ddd">Wide-column</td><td style="padding:12px;border-bottom:1px solid #ddd">Server / cloud</td></tr></tbody></table></div></section><section class="wrap" id="tools"><div class="feature-grid"><article class="feature"><small>Interactive tool</small><h3>DBai360 Console</h3><p>Explore centralized database management using fictional data. No live credentials or administrative access.</p><a class="btn btn-primary" href="console.html">Launch demo</a></article><article class="feature"><small>Global reach</small><h3>Worldwide visitor activity</h3><p>Analytics not connected. No visitor statistics are available.</p><svg viewBox="0 0 300 100" width="100%" aria-label="Placeholder for future geographic analytics"><g stroke="#8aa8a3" fill="none"><ellipse cx="150" cy="50" rx="95" ry="44"/><ellipse cx="150" cy="50" rx="50" ry="44"/><ellipse cx="150" cy="50" rx="20" ry="44"/><path d="M55 50H245 M70 28H230 M70 72H230"/></g></svg></article></div></section><section class="wrap" id="blogs"><div class="kicker">Technical blog · Draft 01</div><h2>PostgreSQL: inspect active sessions</h2><p>Use this read-only query to identify active sessions and wait events. Run with an appropriately authorized monitoring role; visibility depends on privileges.</p><pre style="overflow:auto;background:#10212b;color:white;padding:20px;border-radius:12px">SELECT pid, datname, state, wait_event_type, wait_event
+FROM pg_stat_activity
+WHERE state = 'active' AND pid &lt;&gt; pg_backend_pid();</pre><p>Investigate repeated waits in context; an active session is not necessarily a problem. No live execution has been performed. Draft pending technical review and founder approval.</p></section><script>document.getElementById('filter').addEventListener('input',e=>{document.querySelectorAll('#engines tbody tr').forEach(r=>r.hidden=!r.textContent.toLowerCase().includes(e.target.value.toLowerCase()))});</script>
+    <section id="about" class="cta">
+      <div class="wrap cta-inner">
+        <div><div class="eyebrow">Built for database professionals</div><h2>Learn. Build. Automate. Optimize.</h2><p>DBai360 — a practical home for database and data operations.</p></div>
+        <a class="btn btn-primary" href="#intelligence">Explore intelligence ↗</a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap footer-inner">
+      <div class="footer-brand">DB<span>ai</span>360</div>
+      <small>© <span id="year"></span> DBai360. Built for curious database minds.</small>
+      <small>Databases. Automation. Intelligence.</small>
+    </div>
+  </footer>
+  <script>document.getElementById('year').textContent = new Date().getFullYear();</script>
+</body>
+</html>
