@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Read-only Linux disk capacity and inode diagnostics for database operators."><title>Linux: Diagnose Full Database Filesystems Without Deleting Data | DBai360</title>
+<style>body{margin:0;background:#f6f8f7;color:#10212b;font:17px/1.7 system-ui,sans-serif}main{max-width:820px;margin:auto;padding:32px 20px;overflow-wrap:anywhere}a{color:#0f766e}h1,h2{line-height:1.2}pre{background:#10212b;color:white;padding:20px;border-radius:12px;overflow:auto;overflow-wrap:normal}small{color:#60727b}</style></head>
+<body><main><nav><a href="../index.html#blogs">DBai360 / Blogs</a></nav>
+<small>Linux · <time datetime="2026-12-03">3 December 2026</time> · Read-only diagnostics</small>
+<h1>Linux: Diagnose Full Database Filesystems Without Deleting Data</h1>
+<p>A database can fail to extend a file even when a directory listing looks small. Before removing anything, determine whether the constraint is filesystem blocks, inodes, or storage held by a process after a file was unlinked.</p>
+<h2>Before you start</h2><p>Use a Linux host with GNU coreutils and lsof installed. Identify the actual database data or log directory from approved configuration. The example path /data is illustrative; substitute an existing path on the affected filesystem. Use an authorized account; incomplete permissions can hide files and processes. Do not install packages or elevate privileges without approval.</p>
+<h2>1. Identify the affected filesystem</h2>
+<pre><code>df -hT -- /data
+df -i -- /data</code></pre>
+<p>The first command reports block capacity and filesystem type; the second reports inode usage where supported. High inode usage can prevent new file creation even when blocks remain available. Record the device and mount point. If both readings look healthy, investigate user or project quotas, read-only mounts and storage-layer limits with the platform owner.</p>
+<h2>2. Locate visible consumers</h2>
+<pre><code>du -x -h --max-depth=1 -- /data</code></pre>
+<p>Use the actual mount root for a filesystem-wide comparison. The -x option avoids descending into other filesystems. The depth option limits displayed levels, not traversal cost: a large directory tree can generate significant metadata I/O. Start with a smaller relevant directory on busy systems, review permission errors, and avoid repeated scans during an incident. Compare allocated usage, not apparent file length.</p>
+<h2>3. Investigate missing space</h2>
+<pre><code>lsof -nP +L1</code></pre>
+<p>This selects open files whose link count is zero. Match the device and process to the affected filesystem. An unlinked file may retain allocated blocks until its last open reference is released. Multiple descriptors can refer to the same inode; do not sum SIZE/OFF blindly, and remember that logical file size can differ from allocated space. An empty result under limited permissions does not rule out this cause.</p>
+<p>Other reasons for a mismatch include filesystem metadata, reserved blocks, snapshots, inaccessible directories, files hidden beneath mount points, and concurrent writes. Investigate using filesystem-specific tools with the storage team.</p>
+<h2>4. Decide safely</h2><ul><li>Blocks exhausted: identify the owner and request approved capacity expansion or application-managed retention.</li><li>Inodes exhausted: investigate directories with many small files; agree on retention before cleanup.</li><li>Unlinked open file: coordinate a supported log reopen or planned service restart only after reviewing availability and recovery requirements.</li></ul>
+<p>Never remove database datafiles, WAL, redo, archive logs or binary logs with generic filesystem commands. Never truncate process file descriptors or kill a database process to reclaim space. Use engine-specific retention procedures and verify backup and replication dependencies.</p>
+<h2>5. Verify recovery</h2><pre><code>df -hT -- /data
+df -i -- /data</code></pre><p>After an approved remediation, compare the same filesystem readings with the baseline. Confirm database health, write availability, replication and backup status using the engine's supported checks. Record remaining capacity and growth rate; do not assume that a lower percentage proves recovery.</p>
+<h2>Validation and references</h2><p>Command semantics reviewed against upstream manuals; no production or live incident test performed. No sample output is represented as measured data.</p>
+<ul><li><a href="https://man7.org/linux/man-pages/man1/df.1.html">GNU df manual page</a></li><li><a href="https://man7.org/linux/man-pages/man1/du.1.html">GNU du manual page</a></li><li><a href="https://man7.org/linux/man-pages/man8/lsof.8.html">lsof upstream manual page</a></li></ul>
+</main></body></html>
