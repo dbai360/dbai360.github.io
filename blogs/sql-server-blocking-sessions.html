@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SQL Server — Identify and Troubleshoot Blocking Sessions Safely | DBai360</title><style>body{font:16px/1.7 system-ui,sans-serif;color:#10212b;background:#f6f8f7;margin:0}main{max-width:850px;margin:auto;padding:28px 20px}h1,h2{line-height:1.2}a{color:#0f766e}pre{background:#0b1b26;color:#e4f5ef;padding:18px;border-radius:10px;overflow:auto}aside{border-left:4px solid #0f766e;padding:12px;background:white}code{font-family:monospace}</style></head><body><main><nav><a href="../index.html">DBai360 home</a> · <a href="../index.html#blogs">Archive</a></nav><p>SQL Server · <time datetime="2026-12-04">4 December 2026</time></p><h1>SQL Server — Identify and Troubleshoot Blocking Sessions Safely</h1><aside>Validation: Microsoft documentation reviewed; SQL examples statically reviewed, not executed against a live SQL Server instance.</aside><p>When an application slows down, do not assume every waiting request is the cause. A short lock wait is normal; persistent contention needs investigation. The objective is to identify the owner of the contested resource and understand its transaction before intervening.</p><h2>1. Prepare your diagnostic connection</h2><p>Scope: SQL Server 2019 and 2022 or later, instance-based deployments. Use an authorized monitoring login. Instance-wide DMV visibility generally requires VIEW SERVER STATE on 2019 and VIEW SERVER PERFORMANCE STATE on 2022 and later for these performance DMVs. Confirm permissions with your administrator; Azure SQL Database has different visibility rules. Treat SQL text and login names as sensitive.</p><h2>2. Capture blocked requests</h2><pre><code>SELECT SYSDATETIMEOFFSET() AS captured_at,
+       r.session_id AS blocked_session,
+       r.request_id, r.blocking_session_id,
+       DB_NAME(r.database_id) AS database_name,
+       r.wait_type, r.wait_time AS wait_ms,
+       r.wait_resource, r.status, r.command
+FROM sys.dm_exec_requests AS r
+WHERE r.blocking_session_id &lt;&gt; 0
+  AND r.session_id &lt;&gt; @@SPID
+ORDER BY r.wait_time DESC;</code></pre><p>Positive blocker IDs identify sessions to investigate. Negative values are special engine states, not ordinary session IDs; consult the DMV reference. LCK_M_ waits indicate lock contention. The wait duration describes the current wait, not necessarily the entire incident. Capture multiple snapshots at a reasonable interval.</p><h2>3. Find the head-blocker candidate</h2><pre><code>SELECT DISTINCT b.blocking_session_id AS candidate,
+       s.status, s.login_name, s.host_name,
+       s.program_name, s.open_transaction_count,
+       s.last_request_end_time
+FROM sys.dm_exec_requests AS b
+JOIN sys.dm_exec_sessions AS s
+  ON s.session_id = b.blocking_session_id
+WHERE b.blocking_session_id &gt; 0
+  AND NOT EXISTS (
+    SELECT 1 FROM sys.dm_exec_requests AS x
+    WHERE x.session_id = b.blocking_session_id
+      AND x.blocking_session_id &gt; 0
+  );</code></pre><p>This identifies candidates, including idle sessions, not proof of root cause. Follow the positive IDs from step 2; repeat the snapshot if the chain changes. An idle session can retain locks through an unfinished transaction.</p><h2>4. Inspect the identified session</h2><pre><code>-- Replace 57 with the verified candidate ID.
+DECLARE @sid int = 57;
+SELECT s.session_id, s.login_time, s.status,
+       s.open_transaction_count,
+       r.request_id, r.command, r.wait_type,
+       ib.event_info AS submitted_batch
+FROM sys.dm_exec_sessions AS s
+LEFT JOIN sys.dm_exec_requests AS r
+  ON r.session_id = s.session_id
+OUTER APPLY sys.dm_exec_input_buffer(
+  s.session_id, r.request_id
+) AS ib
+WHERE s.session_id = @sid;</code></pre><p>The input buffer is contextual evidence, not necessarily the statement that originally acquired the locks. Correlate with application logs and transaction history. Restrict access to captured text.</p><h2>5. Resolve with the application owner</h2><p>Determine whether the transaction is progressing, abandoned, or waiting on another resource. Ask the owner to complete or roll back the transaction appropriately. Review transaction scope, query plans, indexing, batch size and application timeout handling. Do not use NOLOCK as a universal fix or change isolation settings during an incident without review. Session termination is a last resort under incident authorization: recheck session identity and business impact, and account for potentially lengthy rollback. Never automatically terminate a session from these reports.</p><h2>6. Verify recovery</h2><p>Repeat steps 2 and 3, check application response times and error rates, and confirm the affected business operation completes correctly. A disappearing blocker alone is not proof of recovery. If intermittent, consider an approved Extended Events capture with bounded retention. Record the incident timeline and corrective action.</p><h2>Official references</h2><ul><li><a href="https://learn.microsoft.com/en-us/troubleshoot/sql/database-engine/performance/understand-resolve-blocking">Microsoft: understand and resolve blocking</a></li><li><a href="https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-requests-transact-sql">Microsoft: sys.dm_exec_requests</a></li></ul></main></body></html>
