@@ -1,0 +1,22 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>PostgreSQL Cloud Databases — A Practical Pre-Migration Assessment Guide | DBai360</title><style>body{font:17px/1.65 system-ui;color:#10212b;background:#f6f8f7;margin:auto;max-width:850px;padding:24px}pre{background:#10212b;color:white;padding:16px;overflow:auto;border-radius:8px}a{color:#0f766e}h1{line-height:1.2}</style></head><body><nav><a href="../index.html">DBai360 home</a></nav><main><article><p>Cloud databases · 5 December 2026</p><h1>PostgreSQL Cloud Databases — A Practical Pre-Migration Assessment Guide</h1><p>Validation: official documentation reviewed; commands not executed against a live database.</p><h2>Prerequisites</h2><p>Approved read-only access, PostgreSQL client tools, an inventory of applications, a maintenance plan and an isolated rehearsal target. Use a trusted CA and TLS hostname verification. Never put passwords in commands or publish inventory output.</p><h2>1. Inventory the source</h2><pre>BEGIN READ ONLY;
+SET LOCAL statement_timeout = '30s';
+SHOW server_version;
+SELECT current_database(), pg_size_pretty(pg_database_size(current_database()));
+SELECT extname, extversion FROM pg_extension ORDER BY 1;
+SELECT datname, pg_encoding_to_char(encoding), datcollate, datctype
+FROM pg_database WHERE datallowconn;
+SELECT rolname, rolcanlogin, rolsuper, rolreplication
+FROM pg_roles ORDER BY 1;
+COMMIT;</pre><p>Repeat the database-specific checks for every application database. Compare extension versions, collations and privileged roles with the target provider. Managed services may not grant unrestricted superuser access.</p><h2>2. Capture capacity and dependencies</h2><pre>BEGIN READ ONLY;
+SET LOCAL statement_timeout = '30s';
+SELECT schemaname, relname,
+       pg_size_pretty(pg_total_relation_size(relid)) AS total_size
+FROM pg_stat_user_tables
+ORDER BY pg_total_relation_size(relid) DESC LIMIT 20;
+SELECT state, count(*) FROM pg_stat_activity
+WHERE datname = current_database() GROUP BY state;
+COMMIT;</pre><p>These are point-in-time observations, not peak demand. Collect CPU, IOPS, throughput, connections and WAL generation over representative business cycles. Inventory foreign servers, scheduled jobs, replication slots, certificates and application connection strings separately.</p><h2>3. Choose a migration method</h2><p>Compare Azure Flexible Server, AWS RDS or Aurora, Google Cloud SQL or AlloyDB, and OCI Database with PostgreSQL against supported versions, extensions, region, recovery objectives and cost. Use logical dump/restore for acceptable downtime; evaluate provider-supported continuous migration when downtime is limited. Confirm logical replication prerequisites, sequence synchronization and DDL handling.</p><h2>4. Rehearse schema compatibility</h2><pre>umask 077
+pg_dump --version
+pg_dump --schema-only --no-owner --no-privileges \
+  --lock-wait-timeout=5s --file=assessment-schema.sql \
+  "service=source_assessment"</pre><p>Configure the service securely with sslmode=verify-full and the trusted CA. Use a client major version at least as new as the source, preferably matching the intended newer target. The dump takes shared locks and may fail on lock timeout. Review the protected SQL file before restoring into a disposable target; it may contain executable functions or sensitive definitions. Ownership and grants are deliberately omitted here and must be mapped separately. A schema-only rehearsal is not a backup or a full migration.</p><h2>5. Go/no-go checklist</h2><p>Require approved role mapping, extension compatibility, successful full restore or replication rehearsal, application smoke tests, reconciled data counts and business totals, measured downtime, backup restore evidence and a rollback plan. Stop if any critical dependency remains unresolved. After cutover, do not switch back blindly if writes have occurred on the target.</p><h2>Official references</h2><ul><li><a href="https://www.postgresql.org/docs/current/app-pgdump.html">PostgreSQL pg_dump</a></li><li><a href="https://www.postgresql.org/docs/current/functions-admin.html">PostgreSQL administration functions</a></li><li><a href="https://www.postgresql.org/docs/current/upgrading.html">PostgreSQL upgrade methods</a></li></ul></article></main></body></html>
