@@ -1,0 +1,43 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>DBA Automation — Automate PostgreSQL Health Checks Using Bash and SQL | DBai360</title><style>body{font:17px/1.65 system-ui;color:#10212b;background:#f6f8f7;margin:auto;max-width:850px;padding:24px}pre{background:#10212b;color:white;padding:16px;overflow:auto;border-radius:8px}a{color:#0f766e}h1{line-height:1.2}</style></head><body><nav><a href="../index.html">DBai360 home</a></nav><main><article><p>Automation · 6 December 2026</p><h1>DBA Automation — Automate PostgreSQL Health Checks Using Bash and SQL</h1><p>Validation: PostgreSQL 16 documentation reviewed; no live database execution. This is a collection script, not an automatic incident remediation tool.</p><h2>1. Prerequisites</h2><p>Linux with Bash, GNU coreutils (including timeout), PostgreSQL 16 psql on the configured PATH, and a dedicated operating system account with a private home directory. Use an approved monitoring login with CONNECT on the target database. For complete cross-session statistics, an administrator may grant pg_read_all_stats after security review; it can expose sensitive query information. Do not grant superuser or application write permissions.</p><h2>2. Configure secure connectivity</h2><p>Create ~/.pg_service.conf using your approved host, database, login and CA path. Example placeholders only:</p><pre>[health]
+host=db.example.invalid
+port=5432
+dbname=postgres
+user=health_reader
+sslmode=verify-full
+sslrootcert=/path/to/trusted-ca.pem</pre><p>Use approved authentication, such as a protected .pgpass file (mode 0600) if password authentication is necessary. Never commit credentials. Set the service file to mode 0600. Confirm the reports directory is private and not a symlink.</p><h2>3. Save as pg-health.sh</h2><pre>#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+export PATH=/usr/bin:/bin
+out="$HOME/dbai360-reports"
+mkdir -p -- "$out"
+tmp=$(mktemp "$out/.health.XXXXXX")
+trap 'rm -f -- "$tmp"' EXIT
+if timeout 60s psql -X -w -v ON_ERROR_STOP=1 \
+    -P pager=off -d 'service=health connect_timeout=5' &gt;"$tmp" &lt;&lt;'SQL'
+BEGIN READ ONLY;
+SET LOCAL statement_timeout = '10s';
+SELECT now() AS collected_at, current_database(),
+       pg_is_in_recovery() AS standby;
+SELECT state, count(*) AS sessions
+FROM pg_stat_activity
+WHERE backend_type = 'client backend'
+  AND pid &lt;&gt; pg_backend_pid()
+GROUP BY state ORDER BY state;
+SELECT count(*) AS lock_waiters
+FROM pg_stat_activity
+WHERE wait_event_type = 'Lock';
+SELECT datname, numbackends, deadlocks, stats_reset
+FROM pg_stat_database WHERE datname = current_database();
+COMMIT;
+SQL
+then
+    report="$out/health-$(date -u +%Y%m%dT%H%M%SZ)-$$.txt"
+    mv -- "$tmp" "$report"
+    printf 'Report collected: %s\n' "$report"
+else
+    rc=$?
+    printf 'Collection failed (exit %s)\n' "$rc" &gt;&amp;2
+    exit "$rc"
+fi</pre><p>The script bounds connection and query time, stops on SQL errors, and publishes a report only when collection succeeds. The temporary file is removed on exit. A successful collection does not prove database health. Session counts are instance-wide client sessions; lock waiters are instance-wide; database counters are scoped to the connected database. Deadlocks are cumulative since stats_reset, so compare successive samples rather than alerting on a nonzero total alone.</p><h2>4. Validate before scheduling</h2><pre>bash -n pg-health.sh
+chmod 700 pg-health.sh
+./pg-health.sh</pre><p>Expected behavior (not observed results): a successful connection produces a timestamped report; invalid credentials or an unreachable endpoint returns nonzero and no completed report. Test both cases in a lab. Verify the service identity, report permissions and monitoring visibility. Review lock waits against workload baselines; do not terminate sessions automatically.</p><h2>5. Schedule hourly</h2><p>After testing, install the script under a private bin directory. Example user crontab (replace the home path; create the private log directory first):</p><pre>0 * * * * /bin/bash /home/monitor/bin/pg-health.sh &gt;&gt; /home/monitor/dbai360-reports/cron.log 2&gt;&amp;1</pre><p>Set retention and log rotation according to policy. Alert separately on failed or missing collections. Add provider-specific backup, replication and disk checks before calling this a complete health monitoring system.</p><h2>Official references</h2><ul><li><a href="https://www.postgresql.org/docs/16/app-psql.html">PostgreSQL 16 psql</a></li><li><a href="https://www.postgresql.org/docs/16/monitoring-stats.html">Statistics views</a></li><li><a href="https://www.postgresql.org/docs/16/libpq-pgservice.html">Connection service file</a></li><li><a href="https://www.postgresql.org/docs/16/libpq-pgpass.html">Password file</a></li></ul></article></main></body></html>
