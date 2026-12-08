@@ -1,0 +1,35 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>PostgreSQL 16 — Identify Long-Running Transactions and Vacuum Blockers Using Read-Only SQL | DBai360</title><style>body{font:17px/1.65 system-ui;color:#10212b;background:#f6f8f7;margin:auto;max-width:850px;padding:24px}pre{background:#10212b;color:white;padding:16px;overflow:auto;border-radius:8px}a{color:#0f766e}h1{line-height:1.2}</style></head><body><nav><a href="../index.html">DBai360 home</a></nav><main><article><p>PostgreSQL · 8 December 2026</p><h1>PostgreSQL 16 — Identify Long-Running Transactions and Vacuum Blockers Using Read-Only SQL</h1><p>Validation: PostgreSQL 16 official documentation reviewed; SQL not executed on a live database.</p><h2>1. Prerequisites</h2><p>Connect to the primary and intended database using an approved monitoring login. For visibility into other sessions, request pg_read_all_stats only after security review; no superuser is needed. Keep report output private. Execute each diagnostic in a short transaction and commit immediately; do not leave the monitoring session idle in a transaction.</p><h2>2. Identify old transactions</h2><pre>BEGIN READ ONLY;
+SET LOCAL statement_timeout = '10s';
+SELECT pid, datname, application_name, state,
+       now() - xact_start AS transaction_age,
+       age(backend_xmin) AS xmin_age,
+       age(backend_xid) AS xid_age,
+       wait_event_type, wait_event
+FROM pg_stat_activity
+WHERE xact_start IS NOT NULL
+  AND pid &lt;&gt; pg_backend_pid()
+ORDER BY xact_start LIMIT 30;
+COMMIT;</pre><p>Transaction age measures elapsed time; XID ages measure transaction-ID distance, not seconds. An old snapshot or assigned transaction ID may delay removal of obsolete row versions. An old transaction without either is not automatically a vacuum blocker. Idle in transaction means the client has left a transaction open; confirm the application purpose before escalation. Null fields may reflect restricted visibility.</p><h2>3. Check table-level symptoms</h2><pre>BEGIN READ ONLY;
+SET LOCAL statement_timeout = '10s';
+SELECT schemaname, relname, n_live_tup, n_dead_tup,
+       last_autovacuum, autovacuum_count
+FROM pg_stat_user_tables
+ORDER BY n_dead_tup DESC LIMIT 20;
+COMMIT;</pre><p>Tuple counts are estimates for the current database. A high dead-tuple count does not prove physical bloat or a blocked vacuum. Compare repeated samples and update activity.</p><h2>4. Observe vacuum workers</h2><pre>BEGIN READ ONLY;
+SET LOCAL statement_timeout = '10s';
+SELECT p.pid, p.relid::regclass AS relation, p.phase,
+       p.heap_blks_total, p.heap_blks_scanned,
+       a.wait_event_type, a.wait_event,
+       pg_blocking_pids(p.pid) AS lock_blockers
+FROM pg_stat_progress_vacuum p
+JOIN pg_stat_activity a ON a.pid = p.pid
+WHERE p.datname = current_database();
+COMMIT;</pre><p>A nonempty blocker array identifies lock blockers at sampling time. An empty array does not rule out old snapshots preventing tuple cleanup. Progress counters describe the scan phase, not overall completion. No rows means no visible ordinary vacuum currently running in this database. Avoid frequent polling of blocking PID information.</p><h2>5. Check other retention sources</h2><pre>BEGIN READ ONLY;
+SET LOCAL statement_timeout = '10s';
+SELECT slot_name, slot_type, active,
+       age(xmin) AS xmin_age,
+       age(catalog_xmin) AS catalog_xmin_age
+FROM pg_replication_slots;
+SELECT database, prepared, age(transaction) AS xid_age
+FROM pg_prepared_xacts ORDER BY prepared;
+COMMIT;</pre><p>Replication slots and unresolved prepared transactions may retain transaction horizons even when client sessions look normal. Review standby feedback with the replication owner. Never drop a slot or resolve a prepared transaction without authorization and application context.</p><h2>6. Escalate with evidence</h2><p>Record timestamp, database, PID, transaction age, XID age, vacuum phase and table trends. Ask the application owner to close unnecessary transactions safely. Investigate autovacuum configuration and transaction-ID wraparound risk separately. Do not automatically terminate sessions, disable autovacuum or run VACUUM FULL; the latter requires exclusive access and extra disk space. Repeat short samples after the approved intervention. No lab results are claimed.</p><h2>Official references</h2><ul><li><a href="https://www.postgresql.org/docs/16/monitoring-stats.html">PostgreSQL 16 monitoring statistics</a></li><li><a href="https://www.postgresql.org/docs/16/routine-vacuuming.html">Routine vacuuming</a></li><li><a href="https://www.postgresql.org/docs/16/progress-reporting.html">Progress reporting</a></li><li><a href="https://www.postgresql.org/docs/16/functions-info.html">System information functions</a></li></ul></article></main></body></html>
