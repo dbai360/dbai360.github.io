@@ -1,0 +1,26 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MySQL 8.4 — Identify and Troubleshoot Long-Running Queries Using Performance Schema | DBai360</title><style>body{font:17px/1.65 system-ui;color:#10212b;background:#f6f8f7;margin:auto;max-width:850px;padding:24px}pre{background:#10212b;color:white;padding:16px;overflow:auto;border-radius:8px}a{color:#0f766e}h1{line-height:1.2}</style></head><body><nav><a href="../index.html">DBai360 home</a></nav><main><article><p>MySQL · 9 December 2026</p><h1>MySQL 8.4 — Identify and Troubleshoot Long-Running Queries Using Performance Schema</h1><p>Validation: official MySQL 8.4 documentation consulted; live SQL execution not performed.</p><p>A slow request may be doing useful work or waiting for another session. Capture evidence before interrupting it.</p><h2>1. Prerequisites</h2><p>Use an authorized monitoring account with SELECT on the specific Performance Schema tables below. Access can expose other users' activity; avoid exporting raw SQL or connection details. Confirm instrumentation without changing production settings.</p><pre>SELECT VERSION(), @@performance_schema;
+SELECT NAME, ENABLED
+FROM performance_schema.setup_consumers
+WHERE NAME IN ('global_instrumentation',
+ 'thread_instrumentation','events_statements_current');</pre><p>If collection is disabled, request a reviewed configuration change rather than enabling it during an incident.</p><h2>2. Find active statements</h2><pre>SELECT t.PROCESSLIST_ID AS connection_id,
+       t.PROCESSLIST_DB AS db_name,
+       t.PROCESSLIST_STATE AS state,
+       ROUND(e.TIMER_WAIT / 1000000000000, 2) AS elapsed_s,
+       e.ROWS_EXAMINED, e.ROWS_SENT,
+       e.DIGEST_TEXT
+FROM performance_schema.events_statements_current e
+JOIN performance_schema.threads t
+  ON t.THREAD_ID = e.THREAD_ID
+WHERE e.END_EVENT_ID IS NULL
+  AND t.TYPE = 'FOREGROUND'
+  AND t.PROCESSLIST_ID IS NOT NULL
+  AND t.PROCESSLIST_ID &lt;&gt; CONNECTION_ID()
+  AND e.TIMER_WAIT &gt;= 10000000000000
+ORDER BY e.TIMER_WAIT DESC LIMIT 20;</pre><p>The threshold is ten seconds, an example rather than a universal alert limit. Timers are expressed in picoseconds. Filtering unfinished events avoids reporting the last completed statement as active. Untimed events may have NULL timers and will not appear. Digest text normalizes literals but can still reveal object names; redact before sharing.</p><h2>3. Distinguish waiting from work</h2><pre>SELECT conn_id, command, state, time,
+       statement_latency, lock_latency,
+       rows_examined, rows_sent
+FROM sys.processlist
+WHERE conn_id IS NOT NULL
+  AND conn_id &lt;&gt; CONNECTION_ID()
+  AND command &lt;&gt; 'Sleep'
+ORDER BY time DESC LIMIT 20;</pre><p>This optional view requires appropriate sys and underlying Performance Schema access. Its time column reflects time in the current state; it is not interchangeable with total statement latency. Lock latency alone does not establish all causes of delay. Compare state and counters across a few spaced samples. Rising examined rows can suggest expensive scanning, but do not prove a missing index.</p><h2>4. Decide the next action</h2><p>For a persistent lock-related state, ask the DBA to identify the blocking transaction and its owner. For repeated expensive statements, reproduce with sanitized SQL in a test environment and inspect the execution plan. Do not run EXPLAIN ANALYZE on an unknown production statement: it executes the statement. Avoid automatic KILL commands; interruption can cause application errors or costly rollback.</p><h2>5. Validate and report</h2><p>Record the sample time, connection ID, elapsed seconds, state and sanitized digest. Repeat after an approved intervention and compare application latency and query behavior. Empty results may reflect missing instrumentation, untimed events or no matching active statements. No fabricated sample output is included.</p><h2>Official references</h2><ul><li><a href="https://dev.mysql.com/doc/refman/8.4/en/performance-schema-events-statements-current-table.html">MySQL 8.4 statement events</a></li><li><a href="https://dev.mysql.com/doc/refman/8.4/en/sys-processlist.html">MySQL 8.4 sys processlist</a></li></ul></article></main></body></html>
