@@ -1,0 +1,24 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>DBA Automation — Monitor PostgreSQL Availability Using pg_isready and systemd Timers</title><style>body{font:17px/1.65 system-ui;color:#10212b;background:#f6f8f7;margin:auto;max-width:850px;padding:24px}pre{background:#10212b;color:white;padding:16px;overflow:auto;border-radius:8px}a{color:#0f766e}h1{line-height:1.2}</style></head><body><nav><a href="../index.html">DBai360 home</a></nav><main><article><p>Automation · 13 December 2026</p><h1>DBA Automation — Monitor PostgreSQL Availability Using pg_isready and systemd Timers</h1><p>Validation: PostgreSQL 16 and systemd 250 documentation reviewed. No live database or systemd execution performed.</p><h2>1. Prerequisites</h2><p>Use a Linux monitoring host with systemd, PostgreSQL client tools and approved network access. Have an administrator provision an unprivileged OS account dbmonitor. Replace the example hostname, database and user with approved values. No password is needed for a readiness probe; incorrect database or user values may generate failed connection logs.</p><pre>command -v pg_isready
+pg_isready --version
+systemctl --version</pre><h2>2. Test the probe manually</h2><pre>pg_isready -h db.example.invalid -p 5432 -d postgres -U monitor -t 3
+echo $?</pre><p>Replace the reserved example hostname before running. Exit code 0 means accepting connections, 1 means rejecting, 2 means no response and 3 means no connection attempt. A successful probe does not prove authentication, query execution, replication health or application availability.</p><h2>3. Configure a dedicated service</h2><p>After change approval, create /etc/systemd/system/dbai360-readiness.service with root ownership. Replace /usr/bin/pg_isready with the verified absolute binary path.</p><pre>[Unit]
+Description=PostgreSQL readiness probe
+[Service]
+Type=oneshot
+User=dbmonitor
+ExecStart=/usr/bin/pg_isready -h db.example.invalid -p 5432 -d postgres -U monitor -t 3
+TimeoutStartSec=10s
+NoNewPrivileges=true
+PrivateTmp=true</pre><p>Nonzero exit codes mark the service failed; they are not instructions to restart PostgreSQL. Keep the unit free of credentials.</p><h2>4. Schedule the check</h2><p>Create /etc/systemd/system/dbai360-readiness.timer:</p><pre>[Unit]
+Description=Periodic PostgreSQL readiness probe
+[Timer]
+OnActiveSec=30s
+OnUnitActiveSec=5min
+AccuracySec=10s
+[Install]
+WantedBy=timers.target</pre><p>The first check is scheduled after timer activation, with subsequent checks roughly five minutes apart. Timing is subject to systemd scheduling accuracy.</p><pre>sudo systemd-analyze verify /etc/systemd/system/dbai360-readiness.service /etc/systemd/system/dbai360-readiness.timer
+sudo systemctl daemon-reload
+sudo systemctl start dbai360-readiness.service
+sudo journalctl -u dbai360-readiness.service -n 20 --no-pager</pre><p>Review the manual result before enabling periodic checks. These commands change only the monitoring host configuration, not database settings.</p><pre>sudo systemctl enable --now dbai360-readiness.timer
+systemctl list-timers --all dbai360-readiness.timer</pre><h2>5. Validate and roll back</h2><p>Confirm two scheduled executions in the journal. Test failure detection against a deliberately unreachable endpoint in an isolated lab, not by stopping production. Forward failures and missing probe events to an existing monitoring system; this example does not send alerts. Investigate repeated failures with network and database owners. To stop scheduling:</p><pre>sudo systemctl disable --now dbai360-readiness.timer
+sudo systemctl stop dbai360-readiness.service</pre><p>Remove only the two dedicated unit files if approved, then reload systemd. No fabricated results are supplied.</p><h2>Official references</h2><ul><li><a href="https://www.postgresql.org/docs/16/app-pg-isready.html">PostgreSQL 16 pg_isready</a></li><li><a href="https://www.freedesktop.org/software/systemd/man/250/systemd.timer.html">systemd 250 timer reference</a></li></ul></article></main></body></html>
