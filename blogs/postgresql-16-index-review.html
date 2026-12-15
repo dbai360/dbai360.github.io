@@ -1,0 +1,53 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>PostgreSQL 16 — Identify Unused and Duplicate Indexes Safely Without Dropping Them | DBai360</title><style>body{font:17px/1.65 system-ui;color:#10212b;background:#f6f8f7;margin:auto;max-width:850px;padding:24px}pre{background:#10212b;color:white;padding:16px;overflow:auto;border-radius:8px}a{color:#0f766e}h1{line-height:1.2}</style></head><body><nav><a href="../index.html">DBai360 home</a></nav><main><article><p>PostgreSQL · 15 December 2026</p><h1>PostgreSQL 16 — Identify Unused and Duplicate Indexes Safely Without Dropping Them</h1><p>Validation: PostgreSQL 16 documentation reviewed; SQL statically reviewed, not executed against a live database.</p><h2>1. Establish the observation window</h2><p>Connect to the intended database with an authorized monitoring account. No superuser or write privileges are needed for ordinary catalog and statistics reads. Run each block in a fresh transaction. Protect object names and definitions when exporting results.</p><pre>SHOW server_version;
+SHOW track_counts;
+SELECT current_database(), pg_is_in_recovery();
+SELECT stats_reset FROM pg_stat_database
+WHERE datname = current_database();</pre><p>Database-wide reset time is not proof of every index's observation period: individual counters can be reset, indexes recreated, and statistics lost after unclean shutdown. Check all workload-serving replicas separately. Do not reset statistics for this review.</p><h2>2. Find zero-scan candidates</h2><pre>BEGIN READ ONLY;
+SET LOCAL statement_timeout = '15s';
+SET LOCAL lock_timeout = '2s';
+SELECT s.schemaname, s.relname, s.indexrelname,
+       s.idx_scan, s.last_idx_scan,
+       pg_size_pretty(pg_relation_size(s.indexrelid)) AS size
+FROM pg_stat_user_indexes s
+JOIN pg_index i ON i.indexrelid = s.indexrelid
+WHERE s.idx_scan = 0
+  AND i.indisvalid AND i.indisready AND i.indislive
+  AND NOT (i.indisunique OR i.indisprimary
+           OR i.indisexclusion OR i.indisreplident
+           OR i.indisclustered)
+ORDER BY pg_relation_size(s.indexrelid) DESC
+LIMIT 30;
+COMMIT;</pre><p>Zero recorded scans are a screening signal, not proof of redundancy. Observe a complete business cycle including month-end and seasonal workloads. Indexes supporting foreign-key checks may be valuable even without a uniqueness constraint. Partitioned indexes require separate parent and leaf analysis.</p><h2>3. Screen for matching simple index structures</h2><p>The following deliberately narrow comparison excludes expression, partial, unique and other special-purpose indexes. Run in an approved schema, replacing public as needed.</p><pre>BEGIN READ ONLY;
+SET LOCAL statement_timeout = '15s';
+SET LOCAL lock_timeout = '2s';
+WITH candidates AS (
+ SELECT i.*, c.relam
+ FROM pg_index i
+ JOIN pg_class c ON c.oid = i.indexrelid
+ JOIN pg_class t ON t.oid = i.indrelid
+ JOIN pg_namespace n ON n.oid = t.relnamespace
+ WHERE n.nspname = 'public' AND c.relkind = 'i'
+ AND t.relkind = 'r' AND NOT t.relispartition
+ AND i.indisvalid AND i.indisready AND i.indislive
+ AND NOT (i.indisunique OR i.indisprimary
+          OR i.indisexclusion OR i.indisreplident
+          OR i.indisclustered)
+ AND i.indexprs IS NULL AND i.indpred IS NULL
+)
+SELECT a.indrelid::regclass AS table_name,
+       a.indexrelid::regclass AS index_a,
+       b.indexrelid::regclass AS index_b,
+       pg_get_indexdef(a.indexrelid) AS definition_a,
+       pg_get_indexdef(b.indexrelid) AS definition_b
+FROM candidates a JOIN candidates b
+ ON a.indrelid = b.indrelid
+ AND a.indexrelid &lt; b.indexrelid
+ AND a.relam = b.relam
+ AND a.indnatts = b.indnatts
+ AND a.indnkeyatts = b.indnkeyatts
+ AND a.indkey = b.indkey
+ AND a.indclass = b.indclass
+ AND a.indcollation = b.indcollation
+ AND a.indoption = b.indoption
+LIMIT 50;
+COMMIT;</pre><p>Matching pairs are review candidates only. Compare storage parameters, tablespaces, dependencies, access patterns and complete definitions. This screen does not detect every overlapping index and intentionally excludes complex cases.</p><h2>4. Document and validate</h2><p>Record database alias, index identity, size, observation dates, scan deltas, dependencies and application owner. Review representative execution plans in a test environment and obtain change approval before considering removal. Preserve recreation definitions and assess recovery time. No DROP commands or automated cleanup are included. No measured savings or lab results are claimed.</p><h2>Official references</h2><ul><li><a href="https://www.postgresql.org/docs/16/monitoring-stats.html">PostgreSQL 16 cumulative statistics</a></li><li><a href="https://www.postgresql.org/docs/16/catalog-pg-index.html">PostgreSQL 16 pg_index catalog</a></li></ul></article></main></body></html>
