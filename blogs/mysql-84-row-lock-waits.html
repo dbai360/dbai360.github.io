@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MySQL 8.4 — Troubleshoot InnoDB Row Lock Waits Safely</title><style>body{font:17px/1.65 system-ui;max-width:850px;margin:auto;padding:24px;color:#10212b}pre{overflow:auto;background:#10212b;color:white;padding:16px}</style></head><body><nav><a href="../index.html">DBai360 home</a></nav><main><article><p>MySQL · 16 December 2026 · recovered 17 December</p><h1>MySQL 8.4 — Troubleshoot InnoDB Row Lock Waits Safely</h1><p>Official MySQL 8.4 references consulted; live SQL not tested.</p><h2>Prerequisites</h2><p>Use an approved monitoring account with SELECT on the two Performance Schema tables below. Confirm server version and Performance Schema availability. Do not enable instrumentation or grant broad privileges during an incident without approval.</p><pre>SELECT VERSION(), @@performance_schema;</pre><h2>Identify waiting and blocking transactions</h2><pre>SELECT w.REQUESTING_ENGINE_TRANSACTION_ID AS waiting_trx,
+ w.BLOCKING_ENGINE_TRANSACTION_ID AS blocking_trx,
+ w.REQUESTING_THREAD_ID AS waiting_thread,
+ w.BLOCKING_THREAD_ID AS blocking_thread,
+ l.OBJECT_SCHEMA, l.OBJECT_NAME, l.INDEX_NAME,
+ l.LOCK_TYPE, l.LOCK_MODE
+FROM performance_schema.data_lock_waits w
+JOIN performance_schema.data_locks l
+ ON l.ENGINE = w.ENGINE
+ AND l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+WHERE w.ENGINE = 'INNODB'
+LIMIT 100;</pre><p>Each row represents a dependency between a waiting request and a blocker. Multiple rows may refer to the same transaction. Thread IDs are Performance Schema identifiers, not connection IDs. The query is a changing snapshot; an empty result does not exclude earlier contention.</p><h2>Identify repeated blockers</h2><pre>SELECT BLOCKING_THREAD_ID,
+ COUNT(DISTINCT REQUESTING_THREAD_ID) AS waiting_threads
+FROM performance_schema.data_lock_waits
+WHERE ENGINE = 'INNODB'
+GROUP BY BLOCKING_THREAD_ID
+ORDER BY waiting_threads DESC
+LIMIT 20;</pre><p>Sample at modest intervals during the incident. A high count helps prioritize investigation but does not prove root cause. Avoid collecting LOCK_DATA or statement text unless approved, because these may reveal sensitive values.</p><h2>Respond safely</h2><p>Ask the application owner to inspect transaction duration, uncommitted work, batch size and access order. An idle connection can still hold locks. Row lock waits differ from metadata lock waits and deadlocks. Do not automatically kill connections, change isolation levels or increase timeouts. Rolling back a large transaction can take substantial time. Test changes outside production first.</p><h2>Acceptance criteria</h2><p>Record timestamps, affected object, waiting and blocking transaction identifiers and application impact. Compare repeated samples after approved remediation. No fabricated lab output or performance claims.</p><h2>References</h2><ul><li><a href="https://dev.mysql.com/doc/refman/8.4/en/performance-schema-data-lock-waits-table.html">MySQL 8.4 data_lock_waits</a></li><li><a href="https://dev.mysql.com/doc/refman/8.4/en/performance-schema-data-locks-table.html">MySQL 8.4 data_locks</a></li></ul></article></main></body></html>
