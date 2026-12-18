@@ -1,0 +1,23 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SQL Server 2019 — Identify and Troubleshoot Excessive Transaction Log Growth Safely</title><style>body{font:17px/1.65 system-ui;max-width:850px;margin:auto;padding:24px;color:#10212b}pre{overflow:auto;background:#10212b;color:white;padding:16px}a{color:#0f766e}</style></head><body><nav><a href="../index.html">DBai360 home</a></nav><main><article><p>SQL Server · 18 December 2026</p><h1>SQL Server 2019 — Identify and Troubleshoot Excessive Transaction Log Growth Safely</h1><p>Validation: Microsoft error 9002 troubleshooting guide reviewed. SQL examples not executed in a lab. Dedicated DMV reference could not be retrieved independently.</p><h2>1. Prerequisites</h2><p>Use an authorized monitoring login with VIEW SERVER STATE on SQL Server 2019, access to the target database and approved read access to msdb backup history. Restrict server-wide monitoring permissions. Run in the intended user database, not master.</p><h2>2. Separate allocated size from actual usage</h2><pre>SELECT DB_NAME() AS database_name,
+ total_log_size_in_bytes / 1048576.0 AS allocated_mb,
+ used_log_space_in_bytes / 1048576.0 AS used_mb,
+ used_log_space_in_percent
+FROM sys.dm_db_log_space_usage;
+
+SELECT recovery_model_desc, log_reuse_wait_desc
+FROM sys.databases WHERE database_id = DB_ID();</pre><p>Repeat at approved intervals. A large allocated file with low usage is not necessarily a problem. Log reuse makes space available inside the file; it does not automatically reduce the physical file size.</p><h2>3. Review backup history</h2><pre>SELECT MAX(backup_finish_date) AS last_regular_log_backup
+FROM msdb.dbo.backupset
+WHERE database_name = DB_NAME()
+ AND type = 'L' AND is_copy_only = 0;</pre><p>A missing or stale timestamp warrants checking backup jobs and external backup records. History may have been purged or backups may have run on another replica. History alone does not establish recoverability. Verify backup chain and restore tests separately.</p><h2>4. Investigate active transactions</h2><pre>SELECT TOP (20) t.database_transaction_begin_time,
+ t.database_transaction_log_bytes_used / 1048576.0 AS log_mb,
+ s.session_id
+FROM sys.dm_tran_database_transactions t
+LEFT JOIN sys.dm_tran_session_transactions s
+ ON t.transaction_id = s.transaction_id
+WHERE t.database_id = DB_ID()
+ORDER BY t.database_transaction_begin_time;</pre><p>Review old transactions with the application owner; session mappings may be absent or multiple. A large transaction is not automatically the oldest log retention blocker.</p><h2>5. Check file growth and disk headroom</h2><pre>SELECT f.name, f.size / 128.0 AS allocated_mb,
+ f.max_size, f.growth, f.is_percent_growth,
+ v.available_bytes / 1048576.0 AS volume_free_mb
+FROM sys.database_files f
+CROSS APPLY sys.dm_os_volume_stats(DB_ID(), f.file_id) v
+WHERE f.type = 1;</pre><p>Fixed growth and positive maximum size are expressed in 8 KiB pages; percentage growth is flagged separately. Zero growth disables automatic expansion. A maximum of -1 is still subject to engine and storage limits. Do not sum repeated volume free-space values.</p><h2>6. Choose the response</h2><p>LOG_BACKUP: investigate and restore the approved regular log backup schedule. ACTIVE_TRANSACTION: coordinate completion or approved rollback with the owner. REPLICATION or AVAILABILITY_REPLICA: investigate the relevant data movement pipeline if configured. If disk capacity is critically low, escalate immediately to storage and database owners. Do not delete LDF files, switch recovery models, routinely shrink logs or terminate sessions as shortcuts. Any capacity or backup change requires authorization.</p><h2>Acceptance criteria</h2><p>Record timestamps, usage, reuse wait, backup status and disk headroom before and after approved remediation. Confirm workload recovery and backup recoverability. No measured results are claimed.</p><h2>Official references</h2><ul><li><a href="https://learn.microsoft.com/en-us/sql/relational-databases/logs/troubleshoot-a-full-transaction-log-sql-server-error-9002">Microsoft error 9002 troubleshooting</a></li><li><a href="https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-views/sys-dm-db-log-space-usage-transact-sql">Log space DMV reference (retrieval unverified)</a></li></ul></article></main></body></html>
