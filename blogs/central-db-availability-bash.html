@@ -1,0 +1,48 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>DBA Automation — Build a Centralized Database Availability Monitoring Script Using Bash</title><style>body{font:17px/1.65 system-ui;max-width:850px;margin:auto;padding:24px;color:#10212b}pre{overflow:auto;background:#10212b;color:white;padding:16px}a{color:#0f766e}</style></head><body><nav><a href="../index.html">DBai360 home</a></nav><main><article><p>Automation · 20 December 2026</p><h1>DBA Automation — Build a Centralized Database Availability Monitoring Script Using Bash</h1><p>Monitor approved PostgreSQL 16 and MySQL 8.4 endpoints from one Linux host. No SSH, SQL changes or passwords required. Vendor client documentation reviewed; live database and shell execution not performed. GNU timeout reference retrieval unavailable.</p><h2>Prerequisites</h2><p>Install Bash, GNU coreutils, PostgreSQL client and Oracle MySQL 8.4 client using approved packages. Use a dedicated unprivileged OS account, clean environment and restricted network access. Confirm client versions and firewall permissions. Coordinate probe identities and frequency with security: unsuccessful authentication can generate audit logs. Do not create passwordless database accounts.</p><h2>1. Create inventory</h2><p>Save as endpoints.txt, replacing reserved example hostnames with approved targets. Restrict file access to the monitoring account. This example accepts DNS names and IPv4, not IPv6 literals.</p><pre>postgres pg.example.invalid 5432
+mysql mysql.example.invalid 3306</pre><h2>2. Save as db-availability.sh</h2><pre>#!/usr/bin/env bash
+set -u
+export LC_ALL=C
+unset PGPASSWORD PGSERVICE PGHOSTADDR MYSQL_PWD
+for cmd in pg_isready mysqladmin timeout; do
+  command -v "$cmd" &gt;/dev/null || exit 2
+done
+[[ -r "${1:-}" ]] || exit 2
+failed=0
+count=0
+printf 'utc,engine,host,port,status\n'
+while read -r engine host port extra; do
+  [[ -z "$engine" || "$engine" == \#* ]] &amp;&amp; continue
+  if [[ -n "$extra" || ! "$host" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ || ! "$port" =~ ^[0-9]{1,5}$ ]] || (( 10#$port &lt; 1 || 10#$port &gt; 65535 )); then
+    echo "Invalid inventory row" &gt;&amp;2
+    exit 2
+  fi
+  count=$((count+1))
+  case "$engine" in
+    postgres)
+      PGPASSFILE=/dev/null timeout 8s pg_isready -h "$host" -p "$port" -U monitor_probe -d postgres -t 3 -q
+      rc=$?
+      case "$rc" in
+        0) status=ACCEPTING ;;
+        1) status=REJECTING ;;
+        2|124) status=NO_RESPONSE ;;
+        *) status=PROBE_ERROR ;;
+      esac ;;
+    mysql)
+      timeout 8s mysqladmin --no-defaults --no-login-paths --protocol=TCP --host="$host" --port="$port" --user=monitor_probe --skip-password --connect-timeout=3 ping &gt;/dev/null 2&gt;&amp;1
+      rc=$?
+      case "$rc" in
+        0) status=RESPONDING ;;
+        1|124) status=NOT_CONFIRMED ;;
+        *) status=PROBE_ERROR ;;
+      esac ;;
+    *) echo "Unknown engine" &gt;&amp;2; exit 2 ;;
+  esac
+  printf '%s,%s,%s,%s,%s\n' "$(date -u +%FT%TZ)" "$engine" "$host" "$port" "$status"
+  case "$status" in ACCEPTING|RESPONDING) ;; *) failed=1 ;; esac
+done &lt; "$1"
+(( count &gt; 0 )) || exit 2
+exit "$failed"</pre><h2>3. Validate and run</h2><pre>chmod 700 db-availability.sh
+chmod 600 endpoints.txt
+bash -n db-availability.sh
+./db-availability.sh endpoints.txt
+echo $?</pre><p>Exit 0 means all probes returned positive results; 1 means at least one probe did not; 2 means configuration or dependency failure. CSV output includes UTC timestamps. MySQL ping can succeed even when authentication is refused; PostgreSQL readiness likewise does not prove application login or query success. Neither check establishes TLS identity, replication health or write availability. A failed probe may indicate DNS, network, TLS or client problems rather than a database outage.</p><h2>4. Operational rollout</h2><p>Test against authorized lab endpoints, including a known unavailable endpoint and invalid inventory. Schedule only after validation, using a dedicated scheduler account, absolute paths, overlap prevention and rotated private logs. Alert on repeated failures and monitor the scheduler itself. Never restart databases automatically based on these results. For application-level readiness, add a separately approved authenticated read-only query with managed secrets and verified TLS.</p><h2>References</h2><ul><li><a href="https://www.postgresql.org/docs/16/app-pg-isready.html">PostgreSQL 16 pg_isready</a></li><li><a href="https://dev.mysql.com/doc/refman/8.4/en/mysqladmin.html">MySQL 8.4 mysqladmin</a></li><li><a href="https://www.gnu.org/software/coreutils/manual/html_node/timeout-invocation.html">GNU timeout (reference retrieval unavailable)</a></li></ul></article></main></body></html>
