@@ -1,0 +1,23 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Oracle 19c — Diagnose Blocking Sessions and Lock Contention Safely</title><style>body{font:17px/1.65 system-ui;max-width:850px;margin:auto;padding:24px;color:#10212b}pre{overflow:auto;background:#10212b;color:white;padding:16px}a{color:#0f766e}</style></head><body><nav><a href="../index.html">DBai360 home</a></nav><main><article><p>Oracle · 21 December 2026</p><h1>Oracle 19c — Diagnose Blocking Sessions and Lock Contention Safely</h1><p>Oracle 19c reference documentation reviewed. Queries are read-only; live Oracle execution and browser testing pending.</p><h2>Prerequisites</h2><p>Use an approved monitoring account with read access to GV$SESSION and GV$LOCK, scoped to the intended database and container. Confirm the service and container before collecting evidence. Avoid broad privilege grants. GV$ views include instance identifiers and are useful for RAC as well as single-instance systems.</p><h2>1. Identify current waiters and blockers</h2><pre>SELECT w.inst_id, w.con_id, w.sid, w.serial#,
+       w.event, ROUND(w.wait_time_micro/1000000,2) wait_s,
+       w.sql_id, w.blocking_instance, w.blocking_session,
+       b.serial# blocker_serial, b.status blocker_status,
+       b.sql_id blocker_sql, b.prev_sql_id blocker_prev_sql
+FROM gv$session w
+LEFT JOIN gv$session b
+  ON b.inst_id = w.blocking_instance
+ AND b.sid = w.blocking_session
+WHERE w.state = 'WAITING'
+  AND w.blocking_session_status = 'VALID'
+ORDER BY wait_s DESC;</pre><p>Use the instance, SID and serial number together to identify a session. The wait duration describes the current wait, not total transaction age. A blocker may be inactive while retaining uncommitted changes. Missing joined details can reflect changing sessions or limited visibility.</p><h2>2. Identify the final blocker</h2><pre>SELECT final_blocking_instance, final_blocking_session,
+       COUNT(*) waiting_sessions
+FROM gv$session
+WHERE state = 'WAITING'
+  AND final_blocking_session_status = 'VALID'
+GROUP BY final_blocking_instance, final_blocking_session
+ORDER BY waiting_sessions DESC;</pre><p>This counts currently visible waiters by reported end of chain. A cyclic chain may have an arbitrarily selected final blocker; this is not proof of root cause. Repeat a limited number of snapshots to establish persistence.</p><h2>3. Inspect lock requests</h2><pre>SELECT inst_id, con_id, sid, type, id1, id2,
+       lmode, request, ctime, block
+FROM gv$lock
+WHERE type IN ('TX','TM')
+  AND (request &gt; 0 OR block IN (1,2))
+ORDER BY type, id1, id2, inst_id, sid;</pre><p>TX denotes transaction enqueues and TM denotes DML enqueues. REQUEST above zero indicates a requested mode. CTIME measures time in the granted mode, not waiter duration. BLOCK=2 in RAC indicates possible remote blocking, not confirmed remote blocking. Lock identifiers are type-dependent; do not treat them as object IDs indiscriminately.</p><h2>4. Resolve through the application owner</h2><p>Record timestamps, affected service, instance, container, session identifiers and SQL IDs in a restricted incident record. Ask the application owner to investigate transaction boundaries and arrange a controlled commit or rollback as appropriate. Never assume the previous SQL caused the lock. Recheck the wait chain and application response after resolution. Escalate persistent incidents through change control; session termination can trigger rollback and further disruption. No termination commands or separately licensed diagnostic features are needed for these queries.</p><h2>References</h2><ul><li><a href="https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/V-SESSION.html">Oracle 19c V$SESSION</a></li><li><a href="https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/V-LOCK.html">Oracle 19c V$LOCK</a></li></ul></article></main></body></html>
