@@ -1,0 +1,29 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>PostgreSQL 16 — Identify and Troubleshoot Excessive Table Bloat Safely</title><style>body{font:17px/1.65 system-ui;max-width:850px;margin:auto;padding:24px;color:#10212b}pre{overflow:auto;background:#10212b;color:white;padding:16px}a{color:#0f766e}</style></head><body><nav><a href="../index.html">DBai360 home</a></nav><main><article><p>PostgreSQL · 22 December 2026 · Recovered 23 December</p><h1>PostgreSQL 16 — Identify and Troubleshoot Excessive Table Bloat Safely</h1><p>Read-only screening guide. Official references supplied; independent retrieval and live SQL testing not confirmed.</p><h2>Prerequisites</h2><p>Connect to the intended PostgreSQL 16 database using an approved monitoring role. Statistics are estimates and can be reset. Do not treat dead tuple percentages as physical bloat measurements.</p><h2>1. Identify candidates</h2><pre>SELECT schemaname, relname, n_live_tup, n_dead_tup,
+ round(100.0*n_dead_tup /
+ nullif(n_live_tup+n_dead_tup,0),2) AS dead_pct,
+ pg_size_pretty(pg_relation_size(relid)) AS heap_size,
+ last_autovacuum, autovacuum_count
+FROM pg_stat_user_tables
+ORDER BY n_dead_tup DESC
+LIMIT 30;</pre><p>Prioritize large, frequently updated tables and repeat measurements. Dead tuples may be reusable after vacuum; heap size includes allocated pages, not just live data. This query does not measure index or TOAST bloat.</p><h2>2. Inspect vacuum configuration and progress</h2><pre>SELECT name, setting, unit
+FROM pg_settings
+WHERE name IN ('autovacuum','autovacuum_vacuum_threshold',
+ 'autovacuum_vacuum_scale_factor','autovacuum_max_workers');
+
+SELECT schemaname, relname, reloptions
+FROM pg_class c
+JOIN pg_namespace n ON n.oid=c.relnamespace
+CROSS JOIN LATERAL (SELECT n.nspname AS schemaname) s
+WHERE c.relkind='r' AND n.nspname NOT IN
+ ('pg_catalog','information_schema')
+ AND c.reloptions IS NOT NULL;
+
+SELECT pid, relid::regclass, phase, heap_blks_total,
+ heap_blks_scanned, heap_blks_vacuumed
+FROM pg_stat_progress_vacuum
+WHERE datname=current_database();</pre><p>Table-level options can override global settings. The ordinary dead-tuple vacuum trigger is based on threshold plus scale factor times estimated table rows; other triggers also exist. Progress rows are transient.</p><h2>3. Look for old snapshots</h2><pre>SELECT pid, state, xact_start, backend_xmin,
+ age(backend_xmin) AS xmin_age
+FROM pg_stat_activity
+WHERE datname=current_database()
+ AND backend_xmin IS NOT NULL
+ORDER BY age(backend_xmin) DESC;</pre><p>Old snapshots may prevent cleanup. Also investigate replication slots and prepared transactions when relevant. Coordinate with application owners; do not terminate sessions automatically.</p><h2>4. Choose maintenance carefully</h2><p>Ordinary VACUUM generally makes space reusable within the table, not returned to the filesystem. VACUUM FULL rewrites the table and requires an exclusive lock and extra disk space. Do not run it solely because dead tuple counts are high. If approved, use pgstattuple to obtain stronger physical evidence; extension installation requires authorization and exact scans may be expensive. Plan any rewrite with tested backups, capacity and a maintenance window.</p><h2>References</h2><ul><li><a href="https://www.postgresql.org/docs/16/monitoring-stats.html">PostgreSQL 16 statistics</a></li><li><a href="https://www.postgresql.org/docs/16/routine-vacuuming.html">Routine vacuuming</a></li><li><a href="https://www.postgresql.org/docs/16/pgstattuple.html">pgstattuple</a></li></ul></article></main></body></html>
