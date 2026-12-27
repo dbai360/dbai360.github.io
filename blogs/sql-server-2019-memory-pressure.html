@@ -1,0 +1,26 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SQL Server 2019 — Diagnose Memory Pressure Safely | DBai360</title><style>body{font:17px/1.65 system-ui;color:#10212b;background:#f6f8f7;margin:auto;max-width:850px;padding:24px}pre{background:#10212b;color:white;padding:16px;overflow:auto;border-radius:8px}a{color:#0f766e}h1{line-height:1.2}</style></head><body><nav><a href="../index.html">DBai360 home</a> · <a href="../index.html#blogs">Archive</a></nav><main><p>SQL Server · <time datetime="2026-12-25">25 December 2026</time> · Recovered 27 December 2026</p><h1>SQL Server 2019 — Diagnose Memory Pressure Safely</h1><p>High memory consumption is not automatically a problem: SQL Server uses memory to cache data. Investigate whether the operating system or query workload is actually under pressure before changing configuration.</p><h2>Prerequisites</h2><p>SQL Server 2019 on Windows, an approved account with VIEW SERVER STATE for the DMVs, and access to existing Windows performance counters. Do not grant broad privileges to application users. Record the incident time and expected workload.</p><h2>1. Compare host and engine memory</h2><pre><code>SELECT SYSDATETIMEOFFSET() AS sampled_at,
+       total_physical_memory_kb / 1024.0 AS total_mb,
+       available_physical_memory_kb / 1024.0 AS available_mb,
+       system_memory_state_desc
+FROM sys.dm_os_sys_memory;
+
+SELECT physical_memory_in_use_kb / 1024.0 AS process_mb,
+       process_physical_memory_low, process_virtual_memory_low
+FROM sys.dm_os_process_memory;
+
+SELECT name, value_in_use AS configured_mb
+FROM sys.configurations
+WHERE name IN ('min server memory (MB)', 'max server memory (MB)');</code></pre><p>Repeat at short intervals during the incident. Low available host memory and pressure flags suggest investigating concurrent processes, VM memory constraints and paging. The configured maximum is not a hard cap for every allocation in the process; leave headroom for the OS and other services. Do not use a universal percentage.</p><h2>2. Examine query grants and internal allocation</h2><pre><code>SELECT TOP (20) session_id, request_id, grant_time,
+       requested_memory_kb, granted_memory_kb,
+       used_memory_kb, wait_time_ms
+FROM sys.dm_exec_query_memory_grants
+ORDER BY requested_memory_kb DESC;
+
+SELECT TOP (15) type, SUM(pages_kb) / 1024.0 AS pages_mb
+FROM sys.dm_os_memory_clerks
+GROUP BY type ORDER BY pages_mb DESC;
+
+SELECT counter_name, cntr_value
+FROM sys.dm_os_performance_counters
+WHERE object_name LIKE '%Memory Manager%'
+  AND counter_name IN ('Memory Grants Pending','Memory Grants Outstanding');</code></pre><p>A NULL grant time identifies a request still awaiting its grant; a persistent nonzero pending count suggests execution-memory contention. A memory clerk's page total is an attribution signal, not the whole SQL process footprint. A large buffer cache alone is normal. Check existing Query Store and approved plans for sort/hash workloads and concurrency; avoid exporting query text or customer data.</p><h2>3. Decide and validate</h2><p>Illustrative example: if host memory is healthy but grants remain pending during reporting, investigate concurrency and plan estimates rather than increasing memory immediately. Compare baseline, workload and after-change samples. An actual change to max memory, query plans or indexes needs testing, change approval and rollback instructions. Never clear production caches, kill sessions or restart services merely because memory looks high.</p><h2>Official references and validation</h2><ul><li><a href="https://learn.microsoft.com/en-us/troubleshoot/sql/database-engine/performance/troubleshoot-memory-issues">Microsoft: memory troubleshooting</a></li><li><a href="https://learn.microsoft.com/en-us/troubleshoot/sql/database-engine/performance/troubleshoot-memory-grant-issues">Microsoft: query memory grant troubleshooting</a></li><li><a href="https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-views/sys-dm-os-sys-memory-transact-sql">Microsoft: OS memory DMV</a></li><li><a href="https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-views/sys-dm-os-process-memory-transact-sql">Microsoft: process memory DMV</a></li></ul><p>Official documentation reviewed. SQL is observational and has not been executed against a live server. Test permissions and version in a nonproduction environment.</p></main></body></html>
