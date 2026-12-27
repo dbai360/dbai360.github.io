@@ -1,0 +1,28 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>DBA Automation — Verify Database Backups Before You Need Them | DBai360</title><style>body{font:17px/1.65 system-ui;color:#10212b;background:#f6f8f7;margin:auto;max-width:850px;padding:24px}pre{background:#10212b;color:white;padding:16px;overflow:auto;border-radius:8px}a{color:#0f766e}h1{line-height:1.2}</style></head><body><nav><a href="../index.html">DBai360 home</a> · <a href="../index.html#blogs">Archive</a></nav><main><p>Automation · <time datetime="2026-12-27">27 December 2026</time> · Recovered 27 December 2026</p><h1>DBA Automation — Verify Database Backups Before You Need Them</h1><p>A successful backup job does not prove that the business can recover. Separate freshness, media verification and an actual restore drill. This guide uses existing tooling without provisioning new resources.</p><h2>Prerequisites</h2><p>Approved backup policy and recovery-point (RPO) and recovery-time (RTO) targets; protected existing backup media; a least-privilege operator; and an isolated test restore environment if one already exists. Do not run intensive reads during peak workload.</p><h2>1. Verify a PostgreSQL 16 physical base backup</h2><p>For a completed plain-format pg_basebackup with its original backup_manifest, use the matching major version tools and a dedicated backup host. Tar backups on version 16 need extraction into the correct layout before verification; this is not a verifier for pg_dump files or third-party formats.</p><pre><code>#!/usr/bin/env bash
+# Save as verify-pg-basebackup.sh; run with Bash.
+set -u
+if [ "$#" -ne 1 ] || [ ! -d "$1" ] || [ ! -f "$1/backup_manifest" ]; then
+  printf '%s\n' 'ERROR: supply a completed plain backup directory' &gt;&amp;2
+  exit 2
+fi
+if ! command -v pg_verifybackup &gt;/dev/null 2&gt;&amp;1; then
+  printf '%s\n' 'ERROR: pg_verifybackup missing' &gt;&amp;2
+  exit 2
+fi
+printf 'Started UTC: %s\n' "$(date -u +%FT%TZ)"
+pg_verifybackup -- "$1"
+rc=$?
+printf 'Verifier exit=%s; finished UTC=%s\n' "$rc" "$(date -u +%FT%TZ)"
+exit "$rc"</code></pre><p>Use a trusted absolute backup path and a PostgreSQL 16 verifier for WAL parsing. Check the exit status in the existing scheduler; zero indicates this check passed, not a proven restore. Missing required WAL, manifest or corrupted files must trigger investigation. If WAL resides separately, follow the version-specific documentation rather than skipping WAL verification silently.</p><h2>2. Review SQL Server 2019 backup history</h2><pre><code>SELECT database_name, type,
+       MAX(backup_finish_date) AS last_recorded_finish
+FROM msdb.dbo.backupset
+WHERE type IN ('D','I','L')
+GROUP BY database_name, type
+ORDER BY database_name, type;
+
+SELECT TOP (20) database_name, backup_finish_date,
+       type, is_copy_only, has_backup_checksums, position
+FROM msdb.dbo.backupset
+ORDER BY backup_finish_date DESC;</code></pre><p>D = full database backup, I = differential database backup, L = log backup. A simple-recovery database does not require log backups. Check required databases against an independent inventory so missing history cannot masquerade as success. History can be pruned and copy-only backups do not necessarily serve as the differential base. Confirm the recovery chain and actual media with the backup owner.</p><h2>3. Verify selected media, then rehearse restore</h2><pre><code>-- Example only; substitute approved server-side backup path and media position.
+RESTORE VERIFYONLY FROM DISK = N'D:\ApprovedBackups\example.bak'
+WITH FILE = 1;</code></pre><p>Use a privileged backup-validation operator authorized for restore commands. For striped media specify every required device; identify the selected backup set and check its checksum status. VERIFYONLY reads media; it can generate substantial I/O and does not validate every logical data structure. Use an approved isolated restore to exercise the full/differential/log chain or PostgreSQL backup and required WAL, run database consistency and application checks, and measure RPO/RTO. Never restore over production.</p><h2>4. Record and alert</h2><p>For each system record backup completion timestamp, backup type, verification timestamp and exit/result, restore drill date, measured recovery time and point, owner and remediation. Mark missing evidence UNKNOWN, failed checks FAIL, and independently verified stages PASS. Schedule the lightweight history check through existing automation; schedule heavier media scans and restores with approval. Do not add paid monitoring or claim recovery success from a job status.</p><h2>Official references and validation</h2><ul><li><a href="https://www.postgresql.org/docs/16/app-pgverifybackup.html">PostgreSQL 16 pg_verifybackup</a></li><li><a href="https://learn.microsoft.com/en-us/sql/relational-databases/system-tables/backupset-transact-sql">Microsoft: backupset history</a></li><li><a href="https://learn.microsoft.com/en-us/sql/t-sql/statements/restore-statements-verifyonly-transact-sql">Microsoft: RESTORE VERIFYONLY</a></li></ul><p>Official documentation reviewed. No live backup, restore, or database query was run. Validate the script and restore procedure on approved test data before scheduling.</p></main></body></html>
