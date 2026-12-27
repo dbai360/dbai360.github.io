@@ -1,0 +1,26 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Azure PostgreSQL Flexible Server — Diagnose Performance Without Scaling First | DBai360</title><style>body{font:17px/1.65 system-ui;color:#10212b;background:#f6f8f7;margin:auto;max-width:850px;padding:24px}pre{background:#10212b;color:white;padding:16px;overflow:auto;border-radius:8px}a{color:#0f766e}h1{line-height:1.2}</style></head><body><nav><a href="../index.html">DBai360 home</a> · <a href="../index.html#blogs">Archive</a></nav><main><p>Cloud databases · <time datetime="2026-12-26">26 December 2026</time> · Recovered 27 December 2026</p><h1>Azure PostgreSQL Flexible Server — Diagnose Performance Without Scaling First</h1><p>Start with evidence instead of a larger compute tier. This walkthrough covers a conventional Azure PostgreSQL Flexible Server, using PostgreSQL 16 SQL examples and existing portal telemetry. It does not create resources.</p><h2>Prerequisites</h2><p>Authorized read access to the server's monitoring blade, an approved database login, and permission to see other sessions where required (for example an approved pg_read_all_stats role). Keep captured evidence private. Record the time zone and application latency window.</p><h2>1. Correlate existing Azure metrics</h2><p>In the server's Metrics blade choose a common time range and compare CPU, memory, active connections, IOPS, read/write throughput, storage percentage and disk queue depth when available. On Burstable compute also examine remaining CPU credits. Active connections is a count of all connection states, not exclusively executing sessions. Compare with the same workload baseline, tier and storage limits. Do not enable paid diagnostics for this exercise.</p><h2>2. Inspect current activity</h2><pre><code>SELECT clock_timestamp() AS sampled_at, version();
+
+SELECT state, wait_event_type, wait_event, count(*) AS sessions
+FROM pg_stat_activity
+WHERE datname = current_database()
+  AND backend_type = 'client backend'
+GROUP BY state, wait_event_type, wait_event
+ORDER BY sessions DESC;
+
+SELECT pid, state, clock_timestamp() - xact_start AS xact_age,
+       wait_event_type, wait_event, pg_blocking_pids(pid) AS blockers
+FROM pg_stat_activity
+WHERE datname = current_database()
+  AND pid &lt;&gt; pg_backend_pid()
+  AND xact_start IS NOT NULL
+ORDER BY xact_start
+LIMIT 20;</code></pre><p>Repeat in separate transactions so that snapshots are fresh. Lock waits and blocking PIDs point toward transaction contention; I/O-related waits plus increased platform I/O warrant storage and query investigation. A snapshot cannot establish root cause. Restrict monitoring frequency to a reasonable level.</p><h2>3. Use query history only if already configured</h2><pre><code>SELECT extname, extversion
+FROM pg_extension WHERE extname = 'pg_stat_statements';
+
+-- Run only if the extension is installed, tracking is active,
+-- and its view resolves in the current search_path.
+SELECT queryid, calls, total_exec_time, mean_exec_time,
+       shared_blks_read, temp_blks_written
+FROM pg_stat_statements
+ORDER BY total_exec_time DESC
+LIMIT 15;</code></pre><p>These PostgreSQL 16 counters are cumulative and may span a longer window than the incident; compare counter deltas using matching IDs and reset epochs. Query Store or Query Performance Insight can help when already configured. Microsoft recommends avoiding redundant tracking overhead. Never reset statistics just to obtain an interval.</p><h2>4. Diagnose before changing</h2><p>Hypothetical case: CPU is stable, sessions show locks and application latency rises; identify the blocking transaction owner and review application concurrency before scaling. If I/O grows with temporary blocks, review execution plans and sort/hash workload in test. Escalate sustained resource saturation after ruling out workload changes; use approved capacity and cost review. No restart, configuration change, EXPLAIN ANALYZE on production writes or resource creation is part of this guide.</p><h2>Official references and validation</h2><ul><li><a href="https://learn.microsoft.com/en-us/azure/postgresql/monitor/concepts-monitoring">Microsoft: Azure PostgreSQL monitoring</a></li><li><a href="https://learn.microsoft.com/en-us/azure/postgresql/flexible-server/how-to-high-io-utilization">Microsoft: high I/O troubleshooting</a></li><li><a href="https://learn.microsoft.com/en-us/azure/postgresql/troubleshoot/how-to-optimize-query-stats-collection">Microsoft: query statistics collection</a></li><li><a href="https://www.postgresql.org/docs/16/monitoring-stats.html">PostgreSQL 16 activity statistics</a></li><li><a href="https://www.postgresql.org/docs/16/pgstatstatements.html">PostgreSQL 16 pg_stat_statements</a></li></ul><p>Documentation reviewed; no Azure instance accessed and no SQL executed. Verify installed versions, permissions and portal metrics locally.</p></main></body></html>
