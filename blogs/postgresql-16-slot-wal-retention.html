@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PostgreSQL 16 — Diagnose Excessive WAL Retention Caused by Replication Slots | DBai360</title>
+<meta name="description" content="Investigate PostgreSQL 16 replication slots, WAL retention and storage pressure using read-only SQL.">
+<style>body{font:17px/1.65 system-ui,sans-serif;color:#10212b;background:#f6f8f7;margin:auto;max-width:850px;padding:24px;overflow-wrap:anywhere}pre{background:#10212b;color:white;padding:16px;overflow:auto;border-radius:8px;overflow-wrap:normal}a{color:#0f766e}h1,h2{line-height:1.2}code{font-size:.9em}.note{border-left:4px solid #0f766e;padding:12px 16px;background:#e5f7f2}</style>
+</head>
+<body>
+<nav aria-label="Article navigation"><a href="../index.html">DBai360 home</a> · <a href="../index.html#blogs">Archive</a></nav>
+<main>
+<p>PostgreSQL · <time datetime="2026-12-29">29 December 2026</time> · Read-only diagnostics</p>
+<h1>PostgreSQL 16 — Diagnose Excessive WAL Retention Caused by Replication Slots</h1>
+<p>A disconnected standby or stalled logical replication consumer can leave its replication slot retaining write-ahead log (WAL). Continuing transactions may then fill the volume containing <code>pg_wal</code>. Investigate the slot, actual disk space and recovery obligations before making changes.</p>
+<h2>Prerequisites</h2>
+<p>PostgreSQL 16 on a confirmed primary, <code>psql</code>, an authorized monitoring account (for example, an approved role with appropriate statistics visibility), and storage monitoring for the WAL volume. The optional directory query requires <code>pg_monitor</code> privileges or an explicitly granted EXECUTE privilege. Use autocommit for repeated samples; do not expose slot names, topology, or other operational details publicly. These queries create no objects and change no settings.</p>
+<h2>1. Verify the server and retention settings</h2>
+<pre><code>SELECT current_setting('server_version') AS version,
+       pg_is_in_recovery() AS in_recovery;
+
+SHOW max_slot_wal_keep_size;
+SHOW wal_keep_size;
+SHOW max_wal_size;
+SHOW archive_mode;</code></pre>
+<p>Proceed with the following slot-distance query only if the intended server is a primary (in_recovery = false). A <code>max_slot_wal_keep_size</code> of -1 permits unbounded slot-driven retention. A finite setting is enforced around checkpoints, not as an instant filesystem cap; it can result in the consumer losing access to WAL it still needs. <code>max_wal_size</code> is not a hard disk quota.</p>
+<h2>2. Identify which slots are retaining older WAL</h2>
+<pre><code>WITH sample AS MATERIALIZED (
+    SELECT clock_timestamp() AS sampled_at,
+           pg_current_wal_lsn() AS current_lsn
+)
+SELECT sampled_at, slot_name, slot_type, database,
+       active, active_pid, restart_lsn,
+       confirmed_flush_lsn, wal_status,
+       pg_wal_lsn_diff(current_lsn, restart_lsn)
+           AS wal_distance_bytes,
+       pg_size_pretty(pg_wal_lsn_diff(
+           current_lsn, restart_lsn)::numeric)
+           AS wal_distance,
+       safe_wal_size
+FROM pg_replication_slots
+CROSS JOIN sample
+ORDER BY wal_distance_bytes DESC NULLS LAST;</code></pre>
+<p><code>restart_lsn</code> marks the oldest WAL position the slot may still require. Its distance from the current WAL write position is an estimate of the retention span, not the exact number of bytes occupied on disk. Different slots can require overlapping segments: never add their distances together. A NULL restart position is not zero (WAL has not yet been reserved); a lost slot is not a valid measure of retained WAL. The logical slot's <code>confirmed_flush_lsn</code> describes consumer acknowledgments, not the oldest required WAL. Physical slots do not populate it.</p>
+<ul>
+<li><strong>reserved:</strong> requested WAL is within the normal WAL size target.</li>
+<li><strong>extended:</strong> retention has exceeded that target, but WAL is still available.</li>
+<li><strong>unreserved:</strong> required WAL is no longer protected by this slot and may be removed at a checkpoint.</li>
+<li><strong>lost:</strong> necessary WAL has been removed; the slot is unusable.</li>
+</ul>
+<p><code>safe_wal_size</code> is a remaining WAL-write allowance before the slot risks becoming lost, not filesystem free space. It can be NULL for a lost slot or an unlimited retention setting. An inactive slot is a lead to investigate, not proof that its consumer is obsolete. An active slot can also fall behind.</p>
+<h2>3. Measure actual storage and archiving</h2>
+<p>With approved access, run this optional directory summary:</p>
+<pre><code>SELECT count(*) AS ordinary_files,
+       pg_size_pretty(COALESCE(sum(size), 0)::numeric)
+           AS wal_directory_size
+FROM pg_ls_waldir();</code></pre>
+<p>This totals ordinary files directly in the WAL directory, not filesystem free capacity or recursive allocation. If access is denied, use approved storage monitoring instead of escalating privileges. Confirm the real WAL target, including a separate mount or symbolic link if present, and inspect free capacity and growth rate. On Linux, substitute the confirmed local WAL path in the following read-only command:</p>
+<pre><code>df -h -- /path/to/actual/pg_wal</code></pre>
+<p>Other mechanisms can also retain WAL. Check archive status and whether failures are recurring, where archiving is enabled:</p>
+<pre><code>SELECT archived_count, failed_count,
+       last_archived_time, last_failed_time, stats_reset
+FROM pg_stat_archiver;</code></pre>
+<p>A historical failure counter alone does not establish a current outage. Correlate successive samples, logs and archive-destination capacity. Check backup operations and both the physical replicas and logical consumers against the approved inventory.</p>
+<h2>4. Track the trend and prioritize</h2>
+<p>Repeat the slot query and storage checks at an interval suitable for the incident, for example every 60 seconds. Record the timestamp, slot owner, WAL distance, WAL directory size, free disk and archive health. Illustrative example only: a disconnected consumer's WAL distance grows from 18 GiB to 24 GiB in 10 minutes, while free space decreases from 30 GiB to 24 GiB. A steady 0.6 GiB/min decline would exhaust 24 GiB in about 40 minutes, before allowing for reserve capacity or workload spikes. Escalate immediately rather than treating that estimate as a guarantee.</p>
+<h2>5. Recover safely</h2>
+<ol>
+<li>Identify the affected standby or CDC subscriber using the slot inventory and its owner. Confirm outages, connectivity, replication process state and recovery requirements.</li>
+<li>Work with the owner to restore consumption if possible; monitor restart LSN progress, slot health and actual disk capacity. For logical replication, stalled acknowledgments or a long-running transaction may need separate investigation.</li>
+<li>If space is critically low, invoke the approved incident plan and arrange authorized storage relief or workload controls. Avoid changes that compromise backups, recovery or other consumers.</li>
+<li>If a slot is lost or its consumer cannot resume, plan a supported resynchronization or rebuild with the owner. A slot should be removed only after confirming the consumer is retired or an approved recovery/reinitialization plan exists.</li>
+<li>Validate that required replicas and consumers catch up, archive operations remain healthy, and free space stabilizes. Space may not be released immediately; checkpoint timing and other WAL retention requirements matter.</li>
+</ol>
+<p class="note"><strong>Safety:</strong> Never manually delete files in <code>pg_wal</code>, force slot advancement, drop a slot merely because it is inactive, or lower WAL retention limits as an emergency shortcut. These actions can break replication or recovery. This guide deliberately contains no destructive commands.</p>
+<h2>Official references and validation</h2>
+<ul>
+<li><a href="https://www.postgresql.org/docs/16/view-pg-replication-slots.html">PostgreSQL 16: pg_replication_slots</a></li>
+<li><a href="https://www.postgresql.org/docs/16/runtime-config-replication.html">PostgreSQL 16: replication settings</a></li>
+<li><a href="https://www.postgresql.org/docs/16/warm-standby.html">PostgreSQL 16: standby servers and replication slots</a></li>
+<li><a href="https://www.postgresql.org/docs/16/functions-admin.html">PostgreSQL 16: administration functions and WAL directory listing</a></li>
+<li><a href="https://www.postgresql.org/docs/16/runtime-config-wal.html">PostgreSQL 16: WAL and archiving configuration</a></li>
+<li><a href="https://www.postgresql.org/docs/16/monitoring-stats.html">PostgreSQL 16: monitoring statistics</a></li>
+</ul>
+<p>Official documentation reviewed, SQL and safety guidance statically reviewed; no live PostgreSQL instance or filesystem was tested. All sample measurements are illustrative. Validate on an approved test environment before operational use.</p>
+</main>
+</body>
+</html>
