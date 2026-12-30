@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MySQL 8.4 — Diagnose Metadata Lock Waits Safely | DBai360</title>
+<meta name="description" content="Troubleshoot MySQL 8.4 metadata lock waits using Performance Schema and sys without killing sessions or changing server settings.">
+<style>body{font:17px/1.65 system-ui,sans-serif;color:#10212b;background:#f6f8f7;margin:auto;max-width:850px;padding:24px;overflow-wrap:anywhere}pre{background:#10212b;color:white;padding:16px;overflow:auto;border-radius:8px;overflow-wrap:normal}a{color:#0f766e}h1,h2{line-height:1.2}code{font-size:.9em}.note{border-left:4px solid #0f766e;padding:12px 16px;background:#e5f7f2}</style>
+</head><body>
+<nav aria-label="Article navigation"><a href="../index.html">DBai360 home</a> · <a href="../index.html#blogs">Archive</a></nav>
+<main>
+<p>MySQL · <time datetime="2026-12-30">30 December 2026</time> · Read-only diagnostics</p>
+<h1>MySQL 8.4 — Diagnose Metadata Lock Waits Safely</h1>
+<p>A schema change may appear stuck despite modest CPU and disk utilization. An open transaction that accessed the target table can hold a metadata lock (MDL) and prevent incompatible DDL from proceeding. A queued DDL request can also contribute to application sessions waiting behind it. Unlike InnoDB record locks, metadata locks protect database objects and their definitions. Identify the waiting request, potential holders and affected workload before taking action.</p>
+<h2>Prerequisites</h2>
+<p>Use MySQL 8.4, an approved monitoring account, and the intended server endpoint. The raw queries need SELECT privileges on the referenced Performance Schema tables. Access to the sys view also depends on its underlying objects and required privileges. The optional InnoDB transaction query requires PROCESS; skip it if not already authorized. Avoid collecting SQL text or user and host details unnecessarily. All commands in this guide are observations only.</p>
+<h2>1. Verify version and instrumentation</h2>
+<pre><code>SELECT VERSION() AS mysql_version,
+       @@performance_schema AS pfs_enabled;
+
+SELECT NAME, ENABLED, TIMED
+FROM performance_schema.setup_instruments
+WHERE NAME = 'wait/lock/metadata/sql/mdl';</code></pre>
+<p>Confirm version 8.4, Performance Schema enabled, and the MDL instrument enabled. The instrument is normally on by default. If disabled, the evidence may be incomplete; consult the platform owner rather than changing settings or restarting the server during an incident. TIMED describes timing collection, not the existence of the underlying lock.</p>
+<h2>2. Find pending metadata lock requests</h2>
+<pre><code>SELECT CURRENT_TIMESTAMP AS sampled_at,
+       m.OBJECT_TYPE, m.OBJECT_SCHEMA, m.OBJECT_NAME,
+       m.LOCK_TYPE, m.LOCK_DURATION, m.LOCK_STATUS,
+       m.OWNER_THREAD_ID,
+       t.PROCESSLIST_ID AS connection_id,
+       t.PROCESSLIST_COMMAND, t.PROCESSLIST_STATE,
+       t.PROCESSLIST_TIME AS state_seconds
+FROM performance_schema.metadata_locks AS m
+LEFT JOIN performance_schema.threads AS t
+  ON m.OWNER_THREAD_ID = t.THREAD_ID
+WHERE m.LOCK_STATUS = 'PENDING'
+ORDER BY state_seconds DESC
+LIMIT 100;</code></pre>
+<p>PENDING identifies an outstanding request; GRANTED indicates a held lock. Other short-lived status values can indicate cancellation or timeout. The connection ID differs from the internal Performance Schema thread ID. A background thread may have no connection ID. For ordinary client sessions, state_seconds describes time in the current state, not necessarily an exact MDL wait timer. Repeated snapshots can help identify a persistent issue. Empty results are not proof that no earlier or uninstrumented waits occurred.</p>
+<h2>3. Identify table-level waiting and blocking sessions</h2>
+<pre><code>SELECT CURRENT_TIMESTAMP AS sampled_at,
+       object_schema, object_name,
+       waiting_pid, waiting_thread_id,
+       waiting_lock_type, waiting_query_secs,
+       blocking_pid, blocking_thread_id,
+       blocking_lock_type
+FROM sys.schema_table_lock_waits
+ORDER BY waiting_query_secs DESC
+LIMIT 100;</code></pre>
+<p>The sys view helps relate table metadata lock requests to holders. Use the reported pairs as investigation leads; several rows can refer to one session and the snapshot can change. Confirm whether the lock types and transaction context are consistent with the observed contention. This view is table-focused, so inspect the raw metadata lock table for other object types. A pending request may itself contribute to queuing. Do not assume every granted lock on an object is incompatible with every waiter, and do not execute the view's generated termination statements.</p>
+<h2>4. Inspect the holder's transaction context</h2>
+<p>For the affected object, inspect its currently granted and pending table locks. Replace the fictional names with the actual approved schema and table names, using correctly escaped SQL string literals.</p>
+<pre><code>SELECT m.LOCK_STATUS, m.LOCK_TYPE,
+       m.LOCK_DURATION, m.OWNER_THREAD_ID,
+       t.PROCESSLIST_ID AS connection_id,
+       t.PROCESSLIST_COMMAND, t.PROCESSLIST_TIME
+FROM performance_schema.metadata_locks AS m
+LEFT JOIN performance_schema.threads AS t
+  ON t.THREAD_ID = m.OWNER_THREAD_ID
+WHERE m.OBJECT_TYPE = 'TABLE'
+  AND m.OBJECT_SCHEMA = 'example_app'
+  AND m.OBJECT_NAME = 'example_orders'
+  AND m.LOCK_STATUS IN ('GRANTED', 'PENDING')
+LIMIT 100;</code></pre>
+<p>A session with PROCESSLIST_COMMAND = 'Sleep' can retain locks from an unfinished transaction. If the approved monitoring account has PROCESS, inspect relevant InnoDB transaction details. Replace the fictional ID 123 with a freshly verified connection ID from the preceding queries.</p>
+<pre><code>SELECT TRX_MYSQL_THREAD_ID AS connection_id,
+       TRX_STARTED, TRX_STATE,
+       TIMESTAMPDIFF(SECOND, TRX_STARTED, NOW())
+         AS transaction_age_seconds,
+       TRX_ROWS_MODIFIED
+FROM information_schema.INNODB_TRX
+WHERE TRX_MYSQL_THREAD_ID = 123;</code></pre>
+<p>The transaction age is not the lock age. Modified rows help assess potential rollback impact, but are not a rollback-time forecast. An absent transaction row does not rule out metadata locks: not all MDL holders are represented by InnoDB transactions. Validate IDs again before any authorized intervention because sessions may disconnect or reconnect.</p>
+<h2>5. Illustrative incident and safe response</h2>
+<p>Example only: a reporting transaction has accessed example_orders but has not ended. A deployment requests a schema change and waits; additional application requests begin queuing. The DBA finds the pending table lock, verifies the likely holder with the sys view and transaction context, then contacts the reporting and deployment owners. There is no need to restart MySQL to collect this evidence.</p>
+<ol>
+<li>Capture a few timestamped samples at modest intervals and record affected objects, connection IDs, waiting requests, holder state and business impact.</li>
+<li>Ask the application owner to complete or roll back the transaction according to business requirements. If an approved deployment is causing a queue, coordinate pausing or canceling the deployment safely with its owner.</li>
+<li>Escalate quickly for sustained application timeouts or growing queues. Any termination, timeout change or transaction interruption requires impact assessment and authorized change or incident procedures. Interrupting an active query may not end its transaction; disconnecting a session with uncommitted writes can initiate costly rollback.</li>
+<li>After remediation, repeat the queries, confirm the expected lock requests resolve, verify application recovery and check whether the deployment succeeded or was safely deferred.</li>
+</ol>
+<p class="note"><strong>Safety:</strong> Never kill sessions automatically, restart the server, alter global lock timeouts or re-run stalled DDL blindly. Coordinate with application and change owners. No production-changing commands appear in this article.</p>
+<h2>Official references and validation</h2>
+<ul>
+<li><a href="https://dev.mysql.com/doc/refman/8.4/en/metadata-locking.html">MySQL 8.4: metadata locking</a></li>
+<li><a href="https://dev.mysql.com/doc/refman/8.4/en/performance-schema-metadata-locks-table.html">MySQL 8.4: metadata_locks</a></li>
+<li><a href="https://dev.mysql.com/doc/refman/8.4/en/sys-schema-table-lock-waits.html">MySQL 8.4: sys schema_table_lock_waits</a></li>
+<li><a href="https://dev.mysql.com/doc/refman/8.4/en/performance-schema-threads-table.html">MySQL 8.4: threads</a></li>
+<li><a href="https://dev.mysql.com/doc/refman/8.4/en/performance-schema-setup-instruments-table.html">MySQL 8.4: setup_instruments</a></li>
+<li><a href="https://dev.mysql.com/doc/refman/8.4/en/sys-schema-prerequisites.html">MySQL 8.4: sys prerequisites</a></li>
+<li><a href="https://dev.mysql.com/doc/refman/8.4/en/information-schema-innodb-trx-table.html">MySQL 8.4: INNODB_TRX</a></li>
+</ul>
+<p>Official MySQL 8.4 documentation checked and SQL statically reviewed. No live database or fault-injection testing was performed; the scenario is illustrative, not a measured lab outcome.</p>
+</main></body></html>
