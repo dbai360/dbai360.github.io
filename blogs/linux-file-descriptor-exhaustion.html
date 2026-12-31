@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Linux — Diagnose File Descriptor Exhaustion on Database Servers Safely | DBai360</title>
+<meta name="description" content="Diagnose Linux file descriptor exhaustion with read-only process limits and kernel counters before changing database service settings.">
+<style>body{font:17px/1.65 system-ui,sans-serif;color:#10212b;background:#f6f8f7;margin:auto;max-width:850px;padding:24px;overflow-wrap:anywhere}pre{background:#10212b;color:white;padding:16px;overflow:auto;border-radius:8px;overflow-wrap:normal}a{color:#0f766e}h1,h2{line-height:1.2}code{font-size:.9em}.note{border-left:4px solid #0f766e;padding:12px 16px;background:#e5f7f2}</style>
+</head><body>
+<nav aria-label="Article navigation"><a href="../index.html">DBai360 home</a> · <a href="../index.html#blogs">Archive</a></nav>
+<main>
+<p>Linux · <time datetime="2026-12-31">31 December 2026</time> · Read-only diagnostics</p>
+<h1>Linux — Diagnose File Descriptor Exhaustion on Database Servers Safely</h1>
+<p>A database may reject new connections, fail to open logs or report “Too many open files” even when filesystem capacity is healthy. File descriptors represent open resources such as data files, sockets and pipes. First distinguish a process limit from a system-wide resource shortage. Raising limits or restarting services without understanding the source of growth can hide an underlying leak.</p>
+<h2>Prerequisites</h2>
+<p>A modern Linux host with procfs mounted, Bash, standard utilities (ps, grep, ls, wc, cat), and an authorized monitoring identity. A service managed by systemd can optionally be identified using systemctl. Access to another process's descriptors may be restricted by process ownership, namespaces or security policy. Do not change permissions, use elevated privileges without approval or expose descriptor targets in public incident reports.</p>
+<h2>1. Identify what failed and which process is affected</h2>
+<ul><li><strong>EMFILE:</strong> the affected process cannot allocate a descriptor within its own limit.</li><li><strong>ENFILE:</strong> the host has reached the kernel's system-wide open-file limit.</li></ul>
+<p>Check approved application and kernel logs for the exact error, affected service and timestamp. A human-readable error alone may not identify the specific errno. Database architectures differ: a service's main process may not be the worker that encountered the error.</p>
+<p>For systemd services, substitute the confirmed unit name for the fictional example:</p>
+<pre><code>systemctl show example-db.service -p MainPID</code></pre>
+<p>Identify the actual affected process using application monitoring. Replace the illustrative PID 12345 below with the verified positive numeric PID. If MainPID is zero or the process has exited, stop and identify the correct process first.</p>
+<pre><code>pid=12345
+ps -p "$pid" -o pid,comm,lstart</code></pre>
+<p>Record the process start time alongside the PID; Linux can reuse process IDs. Recheck identity before each subsequent sample, especially after reconnecting or a service restart.</p>
+<h2>2. Check effective process limits</h2>
+<pre><code>grep -F "Max open files" "/proc/$pid/limits"</code></pre>
+<p>The line lists soft and hard limits. The soft RLIMIT_NOFILE value is one higher than the highest descriptor number the process is allowed to open. The hard value constrains adjustments to the soft limit. The effective limit of the running process is the relevant value, not the limit printed by an unrelated login shell. A service may inherit different limits or change its own limit. If the value is unlimited, do not calculate a percentage.</p>
+<h2>3. Count current descriptors</h2>
+<pre><code>if count=$( (set -o pipefail;
+              ls -1U -- "/proc/$pid/fd" | wc -l) ); then
+    printf "descriptor_count=%s\n" "$count"
+else
+    printf "Descriptor count unavailable\n" &gt;&amp;2
+fi</code></pre>
+<p>Run the snippet in Bash. Each numeric entry in the descriptor directory represents an open descriptor. The subshell enables pipefail so an unsuccessful listing is not mistaken for a zero count. Process exit, permission restrictions and concurrent descriptor activity can affect a sample. An error means the sample is unavailable, not that the service has no descriptors.</p>
+<p>Compare the count with the soft limit as an approximate pressure indicator. Descriptor numbers can be sparse, and an existing descriptor can remain open after a limit decreases. Count divided by limit is not a precise guarantee of remaining available descriptor numbers. Avoid repeated scans of extremely large descriptor directories during a busy incident.</p>
+<h2>4. Check system-wide file handle pressure</h2>
+<pre><code>date -Is
+cat /proc/sys/fs/file-nr
+cat /proc/sys/fs/file-max
+cat /proc/sys/fs/nr_open</code></pre>
+<p>The three file-nr fields are allocated handles, allocated-but-unused handles, and the configured system maximum. Modern Linux normally reports zero in the middle field. The first and third fields help assess host-wide headroom; file-max is the kernel-wide allocation limit. Do not compare those values directly with the per-process descriptor count: duplicated descriptors can refer to the same underlying open-file description. The nr_open value constrains the maximum per-process file descriptor limit and is not the live soft limit of a database process.</p>
+<p>Review authorized kernel logs for messages about the file-max limit. In a container or restricted namespace, confirm what the visible procfs counters represent with the platform team.</p>
+<h2>5. Interpret and act safely</h2>
+<p>Illustrative example only: the database's affected worker has 3,900 descriptors and a soft limit of 4,096 (about 95% by count), while the host file-handle count remains far below its limit. Repeated growth at constant workload would justify investigating the worker's connections, file activity, and resource lifecycle. It does not establish a leak by itself. If many workers are affected and host file handles approach file-max, investigate host-wide resource consumption instead.</p>
+<ol>
+<li>Collect timestamped samples with the affected PID and start time, effective limits, counts, host headroom, error codes and workload changes. Use the same confirmed process for comparisons.</li>
+<li>Correlate pressure with connection pools, scheduled jobs, backups, log activity and workload. In an approved secure session, descriptor types can help distinguish files, sockets, pipes and other resources; avoid exporting sensitive paths or identifiers.</li>
+<li>Reduce excessive connection or workload churn only through the authorized incident process. Escalate errors, sustained growth, or critical remaining headroom to the application, database and Linux owners.</li>
+<li>Review capacity and application behavior before proposing a limit change. For systemd, LimitNOFILE settings may define inherited process limits, but changing a unit configuration alone does not prove a running process changed. Applications using select(2) may be incompatible with descriptor numbers above 1023; test changes for the specific engine and release.</li>
+<li>After approved remediation, repeat measurements, verify connections and file operations recover, and confirm that error rates and descriptor growth stabilize.</li>
+</ol>
+<p class="note"><strong>Safety:</strong> Do not set unlimited descriptors, change sysctl values, use prlimit to alter a running database, close its descriptors, kill processes or restart services as a reflex. This guide contains only observational commands. Plan any remediation separately under change control.</p>
+<h2>Official references and validation</h2>
+<ul>
+<li><a href="https://docs.kernel.org/admin-guide/sysctl/fs.html">Linux kernel: filesystem sysctl counters and limits</a></li>
+<li><a href="https://man7.org/linux/man-pages/man5/proc_pid_fd.5.html">Linux man-pages: proc_pid_fd(5)</a></li>
+<li><a href="https://man7.org/linux/man-pages/man5/proc_pid_limits.5.html">Linux man-pages: proc_pid_limits(5)</a></li>
+<li><a href="https://man7.org/linux/man-pages/man2/getrlimit.2.html">Linux man-pages: getrlimit(2) and RLIMIT_NOFILE</a></li>
+<li><a href="https://man7.org/linux/man-pages/man2/open.2.html">Linux man-pages: open(2) errors</a></li>
+<li><a href="https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html">systemd: execution and process resource limits</a></li>
+<li><a href="https://www.freedesktop.org/software/systemd/man/latest/systemctl.html">systemd: systemctl show and MainPID</a></li>
+</ul>
+<p>References reviewed and shell snippets statically checked. The process identity, effective-limit, descriptor count and kernel counter commands executed successfully against the test shell itself in an isolated Linux environment; no database process or systemd service was tested. All incident measurements are illustrative, not production results.</p>
+</main></body></html>
